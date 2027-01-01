@@ -154,3 +154,74 @@ fun interludeBonus(baseBonus: Int = 200): Int {
     require(baseBonus > 0)
     return baseBonus
 }
+
+
+/**
+ * Match progression controller. A round cannot advance until all 25 cells
+ * have been opened; a cell can only be selected once.
+ */
+class MatchController(
+    val mode: GameMode = GameMode.SHOW,
+    private val random: Random = Random.Default
+) {
+    var roundNumber: Int = 1
+        private set
+    var phase: MatchPhase = MatchPhase.LOBBY
+        private set
+    private var cells: List<CellState> = emptyList()
+    private var current: CellState? = null
+
+    fun start() {
+        check(phase == MatchPhase.LOBBY || phase == MatchPhase.INTERLUDE)
+        cells = GameRules.createBoard(roundNumber, mode, random)
+        current = null
+        phase = MatchPhase.BOARD
+    }
+
+    fun board(): List<CellState> = cells.toList()
+
+    fun select(themeIndex: Int, questionIndex: Int): CellState {
+        check(phase == MatchPhase.BOARD) { "Сейчас нельзя выбирать клетку" }
+        val cell = cells.firstOrNull {
+            it.key.themeIndex == themeIndex && it.key.questionIndex == questionIndex
+        } ?: error("Клетка не найдена")
+        check(!cell.opened) { "Клетка уже сыграна" }
+        cell.opened = true
+        current = cell
+        phase = MatchPhase.QUESTION
+        return cell
+    }
+
+    fun revealCurrentEvent(): SecretEvent? {
+        check(phase == MatchPhase.QUESTION) { "Нет активного вопроса" }
+        val cell = current ?: error("Нет выбранной клетки")
+        check(!cell.eventConsumed) { "Событие уже раскрыто" }
+        cell.eventConsumed = true
+        return cell.secretEvent
+    }
+
+    fun finishQuestion() {
+        check(phase == MatchPhase.QUESTION || phase == MatchPhase.EVENT)
+        current = null
+        phase = if (cells.all { it.opened }) {
+            if (roundNumber < 3) MatchPhase.INTERLUDE else MatchPhase.FINAL
+        } else MatchPhase.BOARD
+    }
+
+    fun finishInterlude() {
+        check(phase == MatchPhase.INTERLUDE)
+        roundNumber += 1
+        start()
+    }
+
+    fun beginFinal() {
+        check(phase == MatchPhase.FINAL)
+    }
+
+    fun markEventPhase() {
+        check(phase == MatchPhase.QUESTION)
+        phase = MatchPhase.EVENT
+    }
+}
+
+enum class MatchPhase { LOBBY, BOARD, QUESTION, EVENT, INTERLUDE, FINAL, COMPLETE }
