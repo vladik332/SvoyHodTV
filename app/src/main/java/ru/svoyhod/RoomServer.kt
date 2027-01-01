@@ -119,7 +119,7 @@ class RoomServer : NanoHTTPD(8080) {
                 json(200, JSONObject().put("ok", true))
             }
         } catch (_: Exception) { json(400, JSONObject().put("error", "Некорректный запрос")) }
-        if (path == "/api/state" && session.method == Method.GET) return json(200, snapshot())
+        if (path == "/api/state" && session.method == Method.GET) return json(200, snapshot(session.parameters["id"]?.firstOrNull()))
         return response(Response.Status.NOT_FOUND, "text/plain", "Not found")
     }
 
@@ -168,7 +168,7 @@ class RoomServer : NanoHTTPD(8080) {
 *{box-sizing:border-box}body{margin:0;background:radial-gradient(circle at top,#253654,#101522 65%);color:#fff;font:17px system-ui,Arial;min-height:100vh;padding:20px;display:grid;place-items:center}.card{width:min(500px,100%);background:#1b2639;border:1px solid #ffffff18;border-radius:26px;padding:24px;box-shadow:0 18px 55px #0007}h1{font-size:30px;margin:0 0 8px}p,.muted{color:#b9c5d8}.muted{font-size:14px}input,button{width:100%;padding:15px;border:0;border-radius:14px;font-size:17px;margin-top:12px}input{background:#fff;color:#111}.primary{background:#91adff;color:#10182a;font-weight:800}.choice{background:#33445f;color:#fff;text-align:left}.choice:disabled{opacity:.6}.avatars{display:flex;gap:8px;flex-wrap:wrap;margin:15px 0}.avatars button{width:48px;padding:10px;margin:0;background:#33425b;color:white}.avatars button.sel{background:#91adff;color:#10182a}.hidden{display:none}.timer{font-size:38px;font-weight:800;color:#a9c1ff}.player{padding:10px 0;border-bottom:1px solid #ffffff18}.good{color:#8ce5b2}.bad{color:#ffb5a8}
 </style></head><body><main class="card"><h1>Свой ход</h1><p id="subtitle">Подключение к игровой комнате</p>
 <section id="join"><input id="name" maxlength="20" placeholder="Твоё имя"><div class="avatars" id="avatars"></div><button class="primary" id="joinBtn">Войти в игру</button></section>
-<section id="game" class="hidden"><div id="status" class="muted">Ожидание начала игры</div><div id="question"></div><div id="choices"></div><div id="feedback"></div><div id="players" class="muted"></div></section>
+<section id="game" class="hidden"><div id="status" class="muted">Ожидание начала игры</div><div id="question"></div><div id="choices"></div><div id="feedback"></div><div id="players" class="muted"></div><button id="leaveBtn" class="choice">Выйти из комнаты</button></section>
 </main><script>
 const $=s=>document.querySelector(s);let avatar='😀',playerId=localStorage.svoyhodPlayer||'',sent=false,lastPhase='';
 const choices=['😀','😎','🦊','🐼','🐸','🐱','🐯','🐵','🦄','🤖'];choices.forEach(a=>{let b=document.createElement('button');b.textContent=a;if(a===avatar)b.classList.add('sel');b.onclick=()=>{avatar=a;[...$('#avatars').children].forEach(x=>x.classList.toggle('sel',x.textContent===a))};$('#avatars').append(b)});
@@ -181,8 +181,8 @@ if(lastPhase!=='QUESTION')sent=false;$('#choices').innerHTML='';if(me.answered){
 else{$('#status').textContent=d.phase==='LOBBY'?'Ожидаем ведущего.':'Ожидание следующего вопроса';$('#question').textContent='';$('#choices').innerHTML='';$('#feedback').textContent='Оставь страницу открытой.'}
 lastPhase=d.phase}
 async function answer(choice){if(sent)return;sent=true;try{let r=await fetch('/api/answer',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({id:playerId,choice})});let d=await r.json();if(!r.ok)throw Error(d.error);$('#feedback').textContent='Ответ принят!';$('#choices').innerHTML=''}catch(e){sent=false;$('#feedback').textContent=e.message}}
-function esc(s){return String(s).replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]))}
-async function poll(){try{let r=await fetch('/api/state',{cache:'no-store'});render(await r.json())}catch(e){$('#status').textContent='Нет связи с телевизором'}setTimeout(poll,1000)}
+$('#leaveBtn').onclick=async()=>{try{await fetch('/api/leave',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({id:playerId})})}catch(e){}localStorage.removeItem('svoyhodPlayer');playerId='';$('#join').classList.remove('hidden');$('#game').classList.add('hidden');$('#subtitle').textContent='Ты вышел из комнаты'};\nfunction esc(s){return String(s).replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]))}
+async function poll(){try{let r=await fetch('/api/state?id='+encodeURIComponent(playerId),{cache:'no-store'});render(await r.json())}catch(e){$('#status').textContent='Нет связи с телевизором'}setTimeout(poll,1000)}
 if(playerId){$('#join').classList.add('hidden');$('#game').classList.remove('hidden');poll()}
 </script></body></html>"""
     }
