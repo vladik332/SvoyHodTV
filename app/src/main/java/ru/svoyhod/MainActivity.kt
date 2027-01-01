@@ -24,6 +24,7 @@ data class Q(
     val a: String,
     val options: List<String>,
     val answerIndex: Int,
+    val round: Int = 1,
     var done: Boolean = false
 )
 
@@ -35,6 +36,8 @@ class MainActivity : Activity() {
     private var questions = listOf<Q>()
     private val scores = linkedMapOf<String, Int>()
     private var currentQuestion: Q? = null
+    private var matchController: MatchController? = null
+    private var currentRound: Int = 1
 
     override fun onCreate(state: Bundle?) {
         super.onCreate(state)
@@ -101,7 +104,7 @@ class MainActivity : Activity() {
         addView(key)
         button("Создать викторину") { b ->
             b.isEnabled = false
-            b.text = "Готовлю 20 вопросов…"
+            b.text = "Готовлю вопросы для трёх раундов…"
             val k = key.text.toString().trim()
             prefs.edit().putString("key", k).apply()
             thread {
@@ -110,6 +113,8 @@ class MainActivity : Activity() {
                     result.onSuccess {
                         questions = it
                         scores.clear()
+                        currentRound = 1
+                        matchController = if (it.size == 75) MatchController(GameMode.SHOW).also { controller -> controller.start() } else null
                         board()
                     }.onFailure { setup("Ошибка: ${it.message}") }
                 }
@@ -121,19 +126,20 @@ class MainActivity : Activity() {
     private fun generate(key: String): List<Q> {
         if (key.isBlank()) return builtInQuestions()
         val past = prefs.getString("past", "")!!
-        val prompt = "Создай викторину на русском языке: ровно 4 темы по 5 вопросов. " +
-            "В каждой теме вопросы от простого к сложному. Факты должны быть достоверными. " +
-            "Для каждого вопроса дай ровно 4 варианта ответа, только один правильный. " +
-            "Поле answerIndex — индекс правильного варианта от 0 до 3, поле a — точный текст правильного ответа. " +
+        val prompt = "Создай викторину на русском языке из ТРЁХ раундов. " +
+            "В каждом раунде ровно 5 уникальных тем, в каждой теме ровно 5 вопросов. Итого строго 75 уникальных вопросов. " +
+            "Сложность возрастает от первого к пятому вопросу каждой темы. Для каждого вопроса дай ровно 4 неповторяющихся варианта, только один правильный. " +
+            "Не используй повторяющиеся темы и вопросы между раундами. Факты должны быть проверяемыми; избегай спорных формулировок. " +
+            "Укажи q, a, options и answerIndex (индекс правильного варианта 0..3; a должен точно совпадать с options[answerIndex]). " +
             "Не повторяй эти ответы: $past. Верни только JSON: " +
-            "{\"themes\":[{\"name\":\"Тема\",\"questions\":[{\"q\":\"Вопрос\",\"a\":\"Ответ\",\"options\":[\"A\",\"B\",\"C\",\"D\"],\"answerIndex\":0}]}]}"
-        val body = JSONObject().put("model", "claude-sonnet-4-5-20250929").put("max_tokens", 8000)
+            """{"rounds":[{"round":1,"themes":[{"name":"Тема","questions":[{"q":"Вопрос","a":"Ответ","options":["A","B","C","D"],"answerIndex":0}]}]}]}"""
+        val body = JSONObject().put("model", "claude-sonnet-4-5-20250929").put("max_tokens", 16000)
             .put("messages", JSONArray().put(JSONObject().put("role", "user").put("content", prompt)))
         val c = URL("https://api.anthropic.com/v1/messages").openConnection() as HttpURLConnection
         c.requestMethod = "POST"
         c.doOutput = true
         c.connectTimeout = 20000
-        c.readTimeout = 120000
+        c.readTimeout = 180000
         c.setRequestProperty("x-api-key", key)
         c.setRequestProperty("anthropic-version", "2023-06-01")
         c.setRequestProperty("content-type", "application/json")
@@ -144,43 +150,46 @@ class MainActivity : Activity() {
         val blocks = JSONObject(responseText).getJSONArray("content")
         val generated = (0 until blocks.length()).map { blocks.getJSONObject(it) }
             .filter { it.optString("type") == "text" }.joinToString("") { it.getString("text") }
-        val start = generated.indexOf('{')
-        val end = generated.lastIndexOf('}')
-        require(start >= 0 && end > start) { "AI вернул ответ не в формате JSON" }
-        val themes = JSONObject(generated.substring(start, end + 1)).getJSONArray("themes")
-        require(themes.length() == 4) { "Ожидалось ровно 4 темы" }
+        val startJson = generated.indexOf('{')
+        val endJson = generated.lastIndexOf('}')
+        require(startJson >= 0 && endJson > startJson) { "AI вернул ответ не в формате JSON" }
+        val rounds = JSONObject(generated.substring(startJson, endJson + 1)).getJSONArray("rounds")
+        require(rounds.length() == 3) { "Ожидалось ровно 3 раунда" }
         val list = mutableListOf<Q>()
         val seenQuestions = mutableSetOf<String>()
         val seenThemes = mutableSetOf<String>()
-        for (i in 0 until themes.length()) {
-            val t = themes.getJSONObject(i)
-            val theme = t.getString("name").trim()
-            require(theme.isNotBlank() && seenThemes.add(theme.lowercase(Locale.ROOT))) { "Название темы пустое или повторяется" }
-            val qs = t.getJSONArray("questions")
-            require(qs.length() == 5) { "В теме «$theme» должно быть ровно 5 вопросов" }
-            for (j in 0 until qs.length()) {
-                val item = qs.getJSONObject(j)
-                val questionText = item.getString("q").trim()
-                val answer = item.getString("a").trim()
-                val optsJson = item.getJSONArray("options")
-                require(questionText.isNotBlank() && seenQuestions.add(questionText.lowercase(Locale.ROOT))) { "Вопрос пустой или повторяется" }
-                require(answer.isNotBlank() && optsJson.length() == 4) { "У каждого вопроса должно быть 4 варианта и правильный ответ" }
-                val opts = (0 until optsJson.length()).map { optsJson.getString(it).trim() }
-                require(opts.all { it.isNotBlank() } && opts.map { it.lowercase(Locale.ROOT) }.toSet().size == 4) {
-                    "Варианты ответа пустые или повторяются: $questionText"
+        for (r in 0 until rounds.length()) {
+            val roundObject = rounds.getJSONObject(r)
+            val round = roundObject.getInt("round")
+            require(round == r + 1) { "Раунды должны идти по порядку 1, 2, 3" }
+            val themes = roundObject.getJSONArray("themes")
+            require(themes.length() == 5) { "В раунде $round должно быть ровно 5 тем" }
+            val basePrice = round * 100
+            for (i in 0 until themes.length()) {
+                val themeObject = themes.getJSONObject(i)
+                val theme = themeObject.getString("name").trim()
+                require(theme.isNotBlank() && seenThemes.add(theme.lowercase(Locale.ROOT))) { "Название темы пустое или повторяется: $theme" }
+                val qs = themeObject.getJSONArray("questions")
+                require(qs.length() == 5) { "В теме «$theme» должно быть ровно 5 вопросов" }
+                for (j in 0 until qs.length()) {
+                    val item = qs.getJSONObject(j)
+                    val questionText = item.getString("q").trim()
+                    val answer = item.getString("a").trim()
+                    val optsJson = item.getJSONArray("options")
+                    require(questionText.isNotBlank() && seenQuestions.add(questionText.lowercase(Locale.ROOT))) { "Вопрос пустой или повторяется: $questionText" }
+                    require(answer.isNotBlank() && optsJson.length() == 4) { "У каждого вопроса должно быть 4 варианта и правильный ответ" }
+                    val opts = (0 until optsJson.length()).map { optsJson.getString(it).trim() }
+                    require(opts.all { it.isNotBlank() } && opts.map { it.lowercase(Locale.ROOT) }.toSet().size == 4) { "Варианты ответа пустые или повторяются: $questionText" }
+                    val answerIndex = item.getInt("answerIndex")
+                    require(answerIndex in 0..3 && opts[answerIndex].equals(answer, ignoreCase = true)) { "Индекс правильного ответа не совпадает с текстом ответа: $questionText" }
+                    list.add(Q(theme, basePrice * (j + 1), questionText, answer, opts, answerIndex, round))
                 }
-                val answerIndex = item.getInt("answerIndex")
-                require(answerIndex in 0..3 && opts[answerIndex].equals(answer, ignoreCase = true)) {
-                    "Индекс правильного ответа не совпадает с текстом ответа: $questionText"
-                }
-                list.add(Q(theme, (j + 1) * 100, questionText, answer, opts, answerIndex))
             }
         }
-        require(list.size == 20) { "Ожидалось 20 вопросов, получено ${list.size}" }
+        require(list.size == 75) { "Для трёх раундов нужно 75 вопросов, получено ${list.size}" }
         prefs.edit().putString("past", (past + ";" + list.joinToString(";") { it.a }).takeLast(3000)).apply()
         return list
     }
-
     private fun builtInQuestions(): List<Q> {
         val data = listOf(
             "Кино" to listOf(
@@ -230,24 +239,38 @@ class MainActivity : Activity() {
             val (playerId, name) = player
             text("${index + 1}. $name — ${scores[playerId] ?: 0} очков", 18f)
         }
-        questions.groupBy { it.theme }.forEach { (theme, list) ->
+        val roundQuestions = questions.filter { it.round == currentRound }
+        text("РАУНД $currentRound · ${roundQuestions.size} вопросов", 24f)
+        roundQuestions.groupBy { it.theme }.entries.forEachIndexed { themeIndex, entry ->
+            val (theme, list) = entry
             text(theme, 24f)
             val row = LinearLayout(context).apply { orientation = LinearLayout.HORIZONTAL }
             addView(row)
-            list.forEach { q ->
+            list.forEachIndexed { questionIndex, q ->
                 val b = Button(context).apply {
                     text = q.price.toString()
                     isEnabled = !q.done
-                    setOnClickListener { ask(q) }
+                    setOnClickListener { ask(q, themeIndex, questionIndex) }
                 }
                 row.addView(b)
             }
         }
-        if (questions.all { it.done }) button("Новая игра") { setup("") }
+        if (roundQuestions.isNotEmpty() && roundQuestions.all { it.done }) {
+            if (matchController == null) {
+                text("Демонстрационная партия: доступен один раунд.", 16f)
+                button("Новая игра") { setup("") }
+            } else {
+                button("Завершить раунд") { finishCurrentRound() }
+            }
+        }
     }
 
-    private fun ask(q: Q): Unit = screen().run {
+    private fun ask(q: Q, themeIndex: Int, questionIndex: Int): Unit = screen().run {
         currentQuestion = q
+        if (matchController != null) {
+            runCatching { matchController?.select(themeIndex, questionIndex) }
+                .onFailure { currentQuestion = null; board(); return@run }
+        }
         q.done = true
         roomServer?.publishQuestion(q.theme, q.price, q.q, q.options, 60)
         text("${q.theme}, ${q.price} очков", 22f)
@@ -335,7 +358,10 @@ class MainActivity : Activity() {
             timer.removeCallbacks(tick)
             currentQuestion = null
             tts.stop()
-            board()
+            if (matchController != null) {
+                matchController?.finishQuestion()
+                if (matchController?.phase == MatchPhase.INTERLUDE) showInterlude() else board()
+            } else board()
         }
         say(q.q)
     }
