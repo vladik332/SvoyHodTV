@@ -38,6 +38,10 @@ class MainActivity : Activity() {
     private var currentQuestion: Q? = null
     private var matchController: MatchController? = null
     private var currentRound: Int = 1
+    private var finalState: FinalRoundState? = null
+    private var finalStandings = linkedMapOf<String, PlayerStanding>()
+    private var finalQuestion: Q? = null
+    private var finalThemes = mutableListOf<String>()
 
     override fun onCreate(state: Bundle?) {
         super.onCreate(state)
@@ -292,21 +296,163 @@ class MainActivity : Activity() {
         }.requestFocus()
     }
 
-    private fun showMatchFinal(): Unit = screen().run {
+    private fun showMatchFinal() {
         matchController?.beginFinal()
-        text("ТРИ РАУНДА ЗАВЕРШЕНЫ", 34f)
-        text("Промежуточный итог партии", 24f)
-        roomServer?.playerInfo().orEmpty()
-            .sortedByDescending { scores[it.first] ?: 0 }
-            .forEachIndexed { index, player ->
-                text("${index + 1}. ${player.second} — ${scores[player.first] ?: 0} очков", 22f)
+        val activePlayers = roomServer?.playerInfo().orEmpty()
+        finalStandings = linkedMapOf()
+        activePlayers.forEach { (id, _) -> finalStandings[id] = PlayerStanding(id, scores[id] ?: 0) }
+        val eligible = GameRules.eligibleForFinal(finalStandings.values.toList())
+        if (eligible.isEmpty()) {
+            screen().run {
+                text("ФИНАЛ", 36f)
+                text("Ни один игрок не набрал положительный счёт. Победитель определяется по итогам трёх раундов.", 24f)
+                activePlayers.sortedByDescending { scores[it.first] ?: 0 }.forEach { text("${it.second}: ${scores[it.first] ?: 0}", 22f) }
+                button("Новая игра") { resetMatch() }.requestFocus()
             }
-        text("Переход к финальному вопросу и ставкам будет следующим этапом разработки. Текущая версия завершает здесь основную часть партии.", 18f)
-        button("Новая игра") {
-            matchController = null
-            currentRound = 1
-            setup("")
-        }.requestFocus()
+            return
+        }
+        finalThemes = questions.map { it.theme }.distinct().shuffled().take(GameRules.FINAL_THEME_COUNT).toMutableList()
+        if (finalThemes.size < 2) finalThemes = questions.map { it.theme }.distinct().toMutableList()
+        val selected = questions.filter { it.theme in finalThemes }.random()
+        finalQuestion = selected
+        finalState = FinalRoundState(finalThemes.toMutableList(), eligible.map { it.id })
+        roomServer?.beginFinal(finalThemes, eligible.map { it.id }, selected.theme, selected.q, selected.options)
+        showFinalThemeElimination()
+    }
+
+    private fun showFinalThemeElimination() {
+        val state = finalState ?: return
+        screen().run {
+            text("ФИНАЛ · ВЫБОР ТЕМЫ", 34f)
+            text("Игроки, прошедшие в финал:", 22f)
+            state.participants.forEach { id ->
+                val name = roomServer?.playerInfo()?.firstOrNull { it.first == id }?.second ?: id
+                text("$name — ${scores[id] ?: 0} очков", 18f)
+            }
+            text("Убирайте темы по одной. Последняя оставшаяся станет темой финального вопроса.", 20f)
+            state.availableThemes.forEachIndexed { index, theme ->
+                button("Убрать тему: $theme") {
+                    runCatching {
+                        state.eliminateTheme(index)
+                        roomServer?.eliminateFinalTheme(index)
+                    }.onFailure { say(it.message ?: "Ошибка финала") }
+                    if (state.selectedTheme != null) showFinalWagers() else showFinalThemeElimination()
+                }
+            }
+        }
+    }
+
+    private fun showFinalWagers() {
+        val state = finalState ?: return
+        screen().run {
+            text("ФИНАЛ · СТАВКИ", 36f)
+            text("Тема: ${state.selectedTheme}", 28f)
+            text("Каждый финалист фиксирует ставку от 0 до своего текущего счёта на телефоне.", 20f)
+            val status = text("", 22f)
+            val wagers = text("", 18f)
+            val start = button("Перейти к финальному вопросу") {
+                val submitted = roomServer?.finalWagerValues().orEmpty()
+                val missing = state.participants.filter { it !in submitted }
+                if (missing.isNotEmpty()) {
+                    status.text = "Ожидаем ставки: ${missing.size}"
+                } else {
+                    runCatching {
+                        state.participants.forEach { id ->
+                            val player = finalStandings.getValue(id)
+                            val wager = submitted.getValue(id)
+                            state.setWager(player, wager)
+                        }
+                        roomServer?.startFinalAnswer()
+                        showFinalQuestion()
+                    }.onFailure { status.text = it.message ?: "Ошибка ставок" }
+                }
+            }
+            start.isEnabled = false
+            val refresh = object : Runnable {
+                override fun run() {
+                    if (state.selectedTheme == null) return
+                    val submitted = roomServer?.finalWagerValues().orEmpty()
+                    status.text = "Ставки: ${submitted.size}/${state.participants.size}"
+                    wagers.text = roomServer?.finalWagersForHost()?.joinToString("\n").orEmpty()
+                    start.isEnabled = submitted.keys.containsAll(state.participants)
+                    if (status.isAttachedToWindow) status.postDelayed(this, 1000)
+                }
+            }
+            status.post(refresh)
+        }
+    }
+
+    private fun showFinalQuestion() {
+        val state = finalState ?: return
+        val q = finalQuestion ?: return
+        screen().run {
+            text("ФИНАЛЬНЫЙ ВОПРОС", 36f)
+            text("Тема: ${state.selectedTheme}", 24f)
+            text(q.q, 28f)
+            text("Все финалисты отвечают с телефонов. Время — 60 секунд.", 20f)
+            val status = text("", 22f)
+            val answers = text("", 18f)
+            val reveal = button("Закрыть ответы и раскрыть результат") {
+                val received = roomServer?.finalAnswerValues().orEmpty()
+                val missing = state.participants.filter { it !in received }
+                if (missing.isNotEmpty()) status.text = "Не ответили: ${missing.size}. Можно завершить после ожидания."
+                else {
+                    runCatching {
+                        state.participants.forEach { id -> state.submitAnswer(id, received[id] == q.answerIndex) }
+                        state.resolve(finalStandings)
+                        roomServer?.revealFinal(q.answerIndex, q.a)
+                        finalStandings.forEach { (id, standing) -> scores[id] = standing.score }
+                        showFinalResults()
+                    }.onFailure { status.text = it.message ?: "Ошибка расчёта финала" }
+                }
+            }
+            val finish = button("Завершить ожидание и считать пропуски ошибкой") {
+                runCatching {
+                    val received = roomServer?.finalAnswerValues().orEmpty()
+                    state.participants.forEach { id -> state.submitAnswer(id, received[id] == q.answerIndex) }
+                    state.resolve(finalStandings)
+                    roomServer?.revealFinal(q.answerIndex, q.a)
+                    finalStandings.forEach { (id, standing) -> scores[id] = standing.score }
+                    showFinalResults()
+                }.onFailure { status.text = it.message ?: "Ошибка финала" }
+            }
+            val refresh = object : Runnable {
+                override fun run() {
+                    val count = roomServer?.finalAnswerValues()?.size ?: 0
+                    status.text = "Ответили: $count/${state.participants.size}"
+                    answers.text = roomServer?.finalAnswersForHost()?.joinToString("\n").orEmpty()
+                    reveal.isEnabled = count == state.participants.size
+                    if (status.isAttachedToWindow) status.postDelayed(this, 1000)
+                }
+            }
+            status.post(refresh)
+        }
+    }
+
+    private fun showFinalResults() {
+        screen().run {
+            text("ИТОГИ ФИНАЛА", 38f)
+            text("Правильный ответ: ${finalQuestion?.a}", 24f)
+            finalStandings.values.sortedByDescending { it.score }.forEachIndexed { index, standing ->
+                val name = roomServer?.playerInfo()?.firstOrNull { it.first == standing.id }?.second ?: standing.id
+                text("${index + 1}. $name — ${standing.score} очков", 24f)
+            }
+            text("Финальные ставки рассчитаны один раз. Ошибочный ответ или пропуск означает потерю ставки.", 18f)
+            button("Новая игра") { resetMatch() }.requestFocus()
+        }
+    }
+
+    private fun resetMatch() {
+        matchController = null
+        currentRound = 1
+        finalState = null
+        finalStandings.clear()
+        finalQuestion = null
+        finalThemes.clear()
+        scores.clear()
+        questions.forEach { it.done = false }
+        roomServer?.lobby()
+        setup("")
     }
 
     private fun ask(q: Q, themeIndex: Int, questionIndex: Int): Unit = screen().run {
