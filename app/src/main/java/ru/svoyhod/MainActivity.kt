@@ -331,6 +331,7 @@ class MainActivity : Activity() {
         text(q.q, 30f)
         text("Ответы игроков поступают с телефонов. Время — 60 секунд.", 18f)
         val counter = text("Ожидание ответов…", 20f)
+        val eventStatus = text("", 18f)
         val timer = android.os.Handler(mainLooper)
         val answer = text("", 24f)
         val scoringButtons = mutableListOf<Button>()
@@ -345,6 +346,7 @@ class MainActivity : Activity() {
                 val remaining = (60 - elapsed).coerceAtLeast(0)
                 val snap = roomServer?.snapshotForHost()
                 counter.text = "Осталось: $remaining сек. · Ответили: ${snap?.first ?: 0}/${snap?.second ?: 0}"
+                if (secretEvent == SecretEvent.AUCTION || secretEvent == SecretEvent.WAGER) eventStatus.text = roomServer?.eventActionsForHost()?.joinToString("   ·   ").orEmpty()
                 if (remaining == 0 || ((snap?.second ?: 0) > 0 && snap?.first == snap?.second)) {
                     revealAnswers?.invoke()
                 } else {
@@ -362,6 +364,7 @@ class MainActivity : Activity() {
                 say("Правильный ответ: ${q.a}")
                 counter.text = "Ответы игроков:"
                 roomServer?.answersForHost()?.forEach { text(it, 18f) }
+                if (secretEvent == SecretEvent.AUCTION || secretEvent == SecretEvent.WAGER) roomServer?.eventActionsForHost()?.forEach { text(it, 18f) }
                 text("Можно начислить очки игрокам кнопками ниже.", 16f)
             }
         }
@@ -384,21 +387,31 @@ class MainActivity : Activity() {
             row.addView(player, LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f))
             lateinit var plus: Button
             lateinit var minus: Button
+            val submittedValue = roomServer?.eventValue(playerId)
+            val auctionWinner = if (secretEvent == SecretEvent.AUCTION) roomServer?.eventActionsForHost()?.mapNotNull { it.substringAfterLast(": ").toIntOrNull() }?.maxOrNull() else null
+            val eventAmount = when (secretEvent) {
+                SecretEvent.WAGER -> submittedValue?.coerceAtMost(scores[playerId] ?: 0) ?: q.price
+                SecretEvent.AUCTION -> submittedValue ?: q.price
+                else -> q.price * eventMultiplier
+            }
+            val eligibleByAuction = secretEvent != SecretEvent.AUCTION || submittedValue == auctionWinner
             plus = Button(context).apply {
-                text = "+${q.price * eventMultiplier}"
+                text = "+$eventAmount"
                 isEnabled = false
+                isEnabled = eligibleByAuction
                 setOnClickListener {
-                    scores[playerId] = (scores[playerId] ?: 0) + q.price * eventMultiplier
+                    scores[playerId] = (scores[playerId] ?: 0) + eventAmount
                     player.text = "$playerName: ${scores[playerId]}"
                     isEnabled = false
                     minus.isEnabled = false
                 }
             }
             minus = Button(context).apply {
-                text = if (secretEvent == SecretEvent.NO_RISK) "Без штрафа" else "−${q.price}"
+                text = if (secretEvent == SecretEvent.NO_RISK) "Без штрафа" else "−$eventAmount"
                 isEnabled = false
+                isEnabled = eligibleByAuction
                 setOnClickListener {
-                    if (secretEvent != SecretEvent.NO_RISK) scores[playerId] = (scores[playerId] ?: 0) - q.price
+                    if (secretEvent != SecretEvent.NO_RISK) scores[playerId] = (scores[playerId] ?: 0) - eventAmount
                     player.text = "$playerName: ${scores[playerId]}"
                     isEnabled = false
                     plus.isEnabled = false
