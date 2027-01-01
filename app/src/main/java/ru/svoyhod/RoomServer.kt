@@ -276,6 +276,7 @@ class RoomServer : NanoHTTPD(8080) {
         val code = when (status) {
             200 -> Response.Status.OK
             404 -> Response.Status.NOT_FOUND
+            403 -> Response.Status.FORBIDDEN
             409 -> Response.Status.CONFLICT
             else -> Response.Status.BAD_REQUEST
         }
