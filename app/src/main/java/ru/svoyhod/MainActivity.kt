@@ -30,6 +30,7 @@ data class Q(
 class MainActivity : Activity() {
     private lateinit var tts: TextToSpeech
     private var roomServer: RoomServer? = null
+    private var roomServerStarted = false
     private val prefs by lazy { getSharedPreferences("game", MODE_PRIVATE) }
     private var questions = listOf<Q>()
     private val scores = IntArray(10)
@@ -39,7 +40,10 @@ class MainActivity : Activity() {
         super.onCreate(state)
         tts = TextToSpeech(this) { if (it == TextToSpeech.SUCCESS) tts.language = Locale("ru", "RU") }
         roomServer = RoomServer().also { server ->
-            runCatching { server.start(NanoHTTPD.SOCKET_READ_TIMEOUT, false) }
+            roomServerStarted = runCatching {
+                server.start(NanoHTTPD.SOCKET_READ_TIMEOUT, false)
+                true
+            }.getOrDefault(false)
         }
         setup("")
     }
@@ -68,7 +72,7 @@ class MainActivity : Activity() {
         roomServer?.lobby()
         text("Свой ход", 40f)
         text("Подключение игроков", 26f)
-        val roomUrl = roomServer?.localUrl()
+        val roomUrl = if (roomServerStarted) roomServer?.localUrl() else null
         if (roomUrl != null) {
             text("Отсканируй QR-код телефоном. Все устройства должны быть в одной Wi-Fi сети.", 18f)
             val matrix = QRCodeWriter().encode(roomUrl, BarcodeFormat.QR_CODE, 420, 420)
@@ -81,7 +85,12 @@ class MainActivity : Activity() {
             text(roomUrl, 22f)
             text("До 10 игроков. На телефоне откроется игровая панель.", 16f)
         } else {
-            text("Не удалось определить IP телевизора. Подключи ТВ к Wi-Fi.", 18f)
+            val errorText = if (roomServerStarted) {
+                "Не удалось определить IP телевизора. Подключи ТВ к Wi-Fi."
+            } else {
+                "Не удалось запустить сервер комнаты на порту 8080. Перезапусти приложение."
+            }
+            text(errorText, 18f)
         }
         text("API-ключ Anthropic")
         val key = EditText(context).apply {
