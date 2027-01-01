@@ -41,7 +41,7 @@ class MainActivity : Activity() {
     private fun LinearLayout.button(s: String, click: (Button) -> Unit) =
         Button(context).also { b -> b.text = s; b.textSize = 20f; b.setOnClickListener { click(b) }; addView(b) }
 
-    private fun setup(message: String) = screen().run {
+    private fun setup(message: String): Unit = screen().run {
         text("Свой ход", 40f)
         text("API-ключ Anthropic")
         val key = EditText(context).apply {
@@ -105,7 +105,7 @@ class MainActivity : Activity() {
         return list
     }
 
-    private fun board() = screen().run {
+    private fun board(): Unit = screen().run {
         text("Табло игроков", 32f)
         scores.forEachIndexed { index, score -> text("Игрок ${index + 1}: $score очков", 20f) }
         questions.groupBy { it.theme }.forEach { (theme, list) ->
@@ -124,7 +124,7 @@ class MainActivity : Activity() {
         if (questions.all { it.done }) button("Новая игра") { setup("") }
     }
 
-    private fun ask(q: Q) = screen().run {
+    private fun ask(q: Q): Unit = screen().run {
         q.done = true
         text("${q.theme}, ${q.price}", 22f)
         text(q.q, 30f)
