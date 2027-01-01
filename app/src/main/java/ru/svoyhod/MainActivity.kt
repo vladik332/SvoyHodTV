@@ -13,6 +13,7 @@ import java.net.HttpURLConnection
 import java.net.URL
 import java.util.Locale
 import com.google.zxing.BarcodeFormat
+import fi.iki.elonen.NanoHTTPD
 import com.google.zxing.qrcode.QRCodeWriter
 import kotlin.concurrent.thread
 
