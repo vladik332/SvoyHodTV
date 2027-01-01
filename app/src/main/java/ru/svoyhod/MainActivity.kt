@@ -265,6 +265,10 @@ class MainActivity : Activity() {
         }
     }
 
+    private fun finishCurrentRound() {
+        if (matchController?.phase == MatchPhase.INTERLUDE) showInterlude() else board()
+    }
+
     private fun showInterlude(): Unit = screen().run {
         text("РАУНД $currentRound ЗАВЕРШЁН", 34f)
         text("Таблица перед следующим раундом", 22f)
