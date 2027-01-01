@@ -313,10 +313,9 @@ class MainActivity : Activity() {
         }
         finalThemes = questions.map { it.theme }.distinct().shuffled().take(GameRules.FINAL_THEME_COUNT).toMutableList()
         if (finalThemes.size < 2) finalThemes = questions.map { it.theme }.distinct().toMutableList()
-        val selected = questions.filter { it.theme in finalThemes }.random()
-        finalQuestion = selected
+        finalQuestion = null
         finalState = FinalRoundState(finalThemes.toMutableList(), eligible.map { it.id })
-        roomServer?.beginFinal(finalThemes, eligible.map { it.id }, selected.theme, selected.q, selected.options)
+        roomServer?.beginFinal(finalThemes, eligible.map { it.id }, eligible.associate { it.id to it.score })
         showFinalThemeElimination()
     }
 
@@ -344,6 +343,11 @@ class MainActivity : Activity() {
 
     private fun showFinalWagers() {
         val state = finalState ?: return
+        val selectedTheme = state.selectedTheme ?: return
+        val selectedQuestion = questions.filter { it.theme == selectedTheme }.randomOrNull()
+        if (selectedQuestion == null) { say("Нет вопроса для выбранной темы"); return }
+        finalQuestion = selectedQuestion
+        roomServer?.setFinalQuestion(selectedQuestion.theme, selectedQuestion.q, selectedQuestion.options)
         screen().run {
             text("ФИНАЛ · СТАВКИ", 36f)
             text("Тема: ${state.selectedTheme}", 28f)
