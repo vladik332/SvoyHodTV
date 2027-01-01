@@ -33,7 +33,7 @@ class MainActivity : Activity() {
     private var roomServerStarted = false
     private val prefs by lazy { getSharedPreferences("game", MODE_PRIVATE) }
     private var questions = listOf<Q>()
-    private val scores = IntArray(10)
+    private val scores = linkedMapOf<String, Int>()
     private var currentQuestion: Q? = null
 
     override fun onCreate(state: Bundle?) {
@@ -109,7 +109,7 @@ class MainActivity : Activity() {
                 runOnUiThread {
                     result.onSuccess {
                         questions = it
-                        scores.fill(0)
+                        scores.clear()
                         board()
                     }.onFailure { setup("Ошибка: ${it.message}") }
                 }
@@ -214,7 +214,7 @@ class MainActivity : Activity() {
         text("В комнате: ${players.size}/10", 20f)
         if (players.isEmpty()) text("Игроки подключаются по QR-коду на стартовом экране.", 16f)
         players.forEachIndexed { index, name ->
-            text("${index + 1}. $name — ${scores[index]} очков", 18f)
+            text("${index + 1}. $name — ${scores[name] ?: 0} очков", 18f)
         }
         questions.groupBy { it.theme }.forEach { (theme, list) ->
             text(theme, 24f)
@@ -257,6 +257,7 @@ class MainActivity : Activity() {
         button("Завершить ответы и показать правильный ответ") {
             timer.removeCallbacks(tick)
             roomServer?.revealAnswer(q.answerIndex, q.a)
+            scoringButtons.forEach { it.isEnabled = true }
             answer.text = "Правильный ответ: ${q.a}"
             say("Правильный ответ: ${q.a}")
             counter.text = "Ответы игроков:"
@@ -264,16 +265,16 @@ class MainActivity : Activity() {
             text("Можно начислить очки игрокам кнопками ниже.", 16f)
         }.requestFocus()
         text("Начисление очков ведущим", 24f)
+        val scoringButtons = mutableListOf<Button>()
         val players = roomServer?.playerNames().orEmpty()
-        for (p in scores.indices) {
+        players.forEach { playerName ->
             val row = LinearLayout(context).apply {
                 orientation = LinearLayout.HORIZONTAL
                 gravity = Gravity.CENTER_VERTICAL
             }
             addView(row)
-            val playerName = players.getOrNull(p) ?: "Игрок ${p + 1}"
             val player = TextView(context).apply {
-                text = "$playerName: ${scores[p]}"
+                text = "$playerName: ${scores[playerName] ?: 0}"
                 textSize = 18f
             }
             row.addView(player, LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f))
@@ -281,22 +282,26 @@ class MainActivity : Activity() {
             lateinit var minus: Button
             plus = Button(context).apply {
                 text = "+${q.price}"
+                isEnabled = false
                 setOnClickListener {
-                    scores[p] += q.price
-                    player.text = "$playerName: ${scores[p]}"
+                    scores[playerName] = (scores[playerName] ?: 0) + q.price
+                    player.text = "$playerName: ${scores[playerName]}"
                     isEnabled = false
                     minus.isEnabled = false
                 }
             }
             minus = Button(context).apply {
                 text = "−${q.price}"
+                isEnabled = false
                 setOnClickListener {
-                    scores[p] -= q.price
-                    player.text = "$playerName: ${scores[p]}"
+                    scores[playerName] = (scores[playerName] ?: 0) - q.price
+                    player.text = "$playerName: ${scores[playerName]}"
                     isEnabled = false
                     plus.isEnabled = false
                 }
             }
+            scoringButtons.add(plus)
+            scoringButtons.add(minus)
             row.addView(plus)
             row.addView(minus)
         }
