@@ -63,7 +63,17 @@ class RoomServer : NanoHTTPD(8080) {
         synchronized(lock) { phase = "LOBBY"; question = null; lastResult = null; deadline = 0L }
     }
 
-    fun playerNames(): List<String> = synchronized(lock) { players.map { it.name } }
+    fun playerNames(): List<String> = synchronized(lock) {
+        val now = System.currentTimeMillis()
+        players.removeAll { now - it.lastSeen > 30000L }
+        players.map { it.name }
+    }
+
+    fun playerInfo(): List<Pair<String, String>> = synchronized(lock) {
+        val now = System.currentTimeMillis()
+        players.removeAll { now - it.lastSeen > 30000L }
+        players.map { it.id to it.name }
+    }
 
     fun snapshotForHost(): Pair<Int, Int> = synchronized(lock) {
         players.count { it.answer != null } to players.size
