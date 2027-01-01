@@ -269,7 +269,7 @@ class MainActivity : Activity() {
         SecretEvent.CAT_IN_BAG -> "КОТ В МЕШКЕ" to "Необычный вопрос-сюрприз. Правильный ответ оценивается по цене клетки; ведущий объявляет условие."
         SecretEvent.AUCTION -> "АУКЦИОН" to "Игроки торгуются за право ответа. В этой версии ведущий проводит торги устно; победитель отвечает первым."
         SecretEvent.NO_RISK -> "ВОПРОС БЕЗ РИСКА" to ("За правильный ответ начисляется двойная стоимость (" + (price * 2) + "); за ошибку очки не снимаются.")
-        SecretEvent.WAGER -> "СТАВКА" to "Перед ответом игрок объявляет ведущему размер ставки. Ведущий фиксирует её вручную; выигрыш или проигрыш равен ставке."
+        SecretEvent.WAGER -> "СТАВКА" to "В этой версии ставка равна стоимости клетки (${price}). Ведущий начисляет или снимает эту сумму по результату ответа."
         SecretEvent.ALL_ANSWER -> "ВСЕ ОТВЕЧАЮТ" to "На этот вопрос отвечают все подключённые игроки одновременно."
         SecretEvent.CLOSEST_NUMBER -> "СКОЛЬКО СТОИТ?" to "Побеждает ответ, ближайший к загаданному числу. В текущем формате вопроса используйте устное числовое предположение."
         SecretEvent.SURPRISE -> "СЮРПРИЗ" to "После ответа ведущий объявляет случайный бонус или испытание. Эффект применяется ведущим."
@@ -385,7 +385,7 @@ class MainActivity : Activity() {
             lateinit var plus: Button
             lateinit var minus: Button
             plus = Button(context).apply {
-                text = "+${q.price}"
+                text = "+${q.price * eventMultiplier}"
                 isEnabled = false
                 setOnClickListener {
                     scores[playerId] = (scores[playerId] ?: 0) + q.price * eventMultiplier
@@ -395,7 +395,7 @@ class MainActivity : Activity() {
                 }
             }
             minus = Button(context).apply {
-                text = "−${q.price}"
+                text = if (secretEvent == SecretEvent.NO_RISK) "Без штрафа" else "−${q.price}"
                 isEnabled = false
                 setOnClickListener {
                     if (secretEvent != SecretEvent.NO_RISK) scores[playerId] = (scores[playerId] ?: 0) - q.price
