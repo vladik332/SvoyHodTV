@@ -75,4 +75,48 @@ class GameRulesTest {
             assertEquals(100, player.score)
         }
     }
+
+    @Test fun secretEventCanOnlyBeConsumedOnce() {
+        val match = MatchController(GameMode.SHOW, Random(19))
+        match.start()
+        val secret = match.board().first { it.secretEvent != null }
+        match.select(secret.key.themeIndex, secret.key.questionIndex)
+        assertEquals(secret.secretEvent, match.revealCurrentEvent())
+        try {
+            match.revealCurrentEvent()
+            fail("Expected a secret event to be revealable only once")
+        } catch (_: IllegalStateException) {
+            // Expected.
+        }
+    }
+
+    @Test fun noRiskAndWagerApplyTheirDistinctScoringRules() {
+        val player = PlayerStanding("p1", 500)
+        GameRules.applyNoRisk(player, 200, correct = false)
+        assertEquals(500, player.score)
+        GameRules.applyNoRisk(player, 200, correct = true)
+        assertEquals(900, player.score)
+        GameRules.applyWager(player, 300, correct = false)
+        assertEquals(600, player.score)
+    }
+
+    @Test fun shieldBlocksOneTrapAndIsConsumed() {
+        val player = PlayerStanding("p1", 800)
+        GameRules.applySurprise(player, SurpriseEffect.SHIELD)
+        GameRules.applySurprise(player, SurpriseEffect.TRAP, 300)
+        assertEquals(800, player.score)
+        assertFalse(player.shield)
+        GameRules.applySurprise(player, SurpriseEffect.TRAP, 300)
+        assertEquals(500, player.score)
+    }
+
+    @Test fun onlyPositiveScoresQualifyForFinal() {
+        val players = listOf(
+            PlayerStanding("first", 900),
+            PlayerStanding("zero", 0),
+            PlayerStanding("negative", -100),
+            PlayerStanding("second", 300)
+        )
+        assertEquals(listOf("first", "second"), GameRules.eligibleForFinal(players).map { it.id })
+    }
 }
