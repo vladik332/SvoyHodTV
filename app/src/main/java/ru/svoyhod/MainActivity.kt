@@ -148,19 +148,32 @@ class MainActivity : Activity() {
         val end = generated.lastIndexOf('}')
         require(start >= 0 && end > start) { "AI вернул ответ не в формате JSON" }
         val themes = JSONObject(generated.substring(start, end + 1)).getJSONArray("themes")
+        require(themes.length() == 4) { "Ожидалось ровно 4 темы" }
         val list = mutableListOf<Q>()
+        val seenQuestions = mutableSetOf<String>()
+        val seenThemes = mutableSetOf<String>()
         for (i in 0 until themes.length()) {
             val t = themes.getJSONObject(i)
+            val theme = t.getString("name").trim()
+            require(theme.isNotBlank() && seenThemes.add(theme.lowercase(Locale.ROOT))) { "Название темы пустое или повторяется" }
             val qs = t.getJSONArray("questions")
+            require(qs.length() == 5) { "В теме «$theme» должно быть ровно 5 вопросов" }
             for (j in 0 until qs.length()) {
                 val item = qs.getJSONObject(j)
-                val answer = item.getString("a")
-                val optsJson = item.optJSONArray("options") ?: JSONArray().put(answer)
-                val opts = (0 until optsJson.length()).map { optsJson.getString(it) }.toMutableList()
-                while (opts.size < 4) opts.add("Нет варианта")
-                val answerIndex = item.optInt("answerIndex", opts.indexOf(answer)).coerceIn(0, 3)
-                opts[answerIndex] = answer
-                list.add(Q(t.getString("name"), (j + 1) * 100, item.getString("q"), answer, opts.take(4), answerIndex))
+                val questionText = item.getString("q").trim()
+                val answer = item.getString("a").trim()
+                val optsJson = item.getJSONArray("options")
+                require(questionText.isNotBlank() && seenQuestions.add(questionText.lowercase(Locale.ROOT))) { "Вопрос пустой или повторяется" }
+                require(answer.isNotBlank() && optsJson.length() == 4) { "У каждого вопроса должно быть 4 варианта и правильный ответ" }
+                val opts = (0 until optsJson.length()).map { optsJson.getString(it).trim() }
+                require(opts.all { it.isNotBlank() } && opts.map { it.lowercase(Locale.ROOT) }.toSet().size == 4) {
+                    "Варианты ответа пустые или повторяются: $questionText"
+                }
+                val answerIndex = item.getInt("answerIndex")
+                require(answerIndex in 0..3 && opts[answerIndex].equals(answer, ignoreCase = true)) {
+                    "Индекс правильного ответа не совпадает с текстом ответа: $questionText"
+                }
+                list.add(Q(theme, (j + 1) * 100, questionText, answer, opts, answerIndex))
             }
         }
         require(list.size == 20) { "Ожидалось 20 вопросов, получено ${list.size}" }
@@ -173,7 +186,7 @@ class MainActivity : Activity() {
             "Кино" to listOf(
                 "Кто сыграл Джека в фильме «Титаник»?" to (listOf("Леонардо Ди Каприо","Брэд Питт","Том Круз","Джонни Депп") to 0),
                 "Как зовут директора школы магии в книгах о Гарри Поттере?" to (listOf("Гэндальф","Дамблдор","Мерлин","Снейп") to 1),
-                "В каком городе живёт Бэтмен?" to (listOf("Метropolis","Готэм","Нью-Йорк","Чикаго") to 1),
+                "В каком городе живёт Бэтмен?" to (listOf("Метрополис","Готэм","Нью-Йорк","Чикаго") to 1),
                 "Кто режиссёр фильма «Аватар» 2009 года?" to (listOf("Кристофер Нолан","Джеймс Кэмерон","Стивен Спилберг","Ридли Скотт") to 1),
                 "Как называется школа магии в «Гарри Поттере»?" to (listOf("Хогвартс","Нарния","Шармбатон","Азкабан") to 0)
             ),
