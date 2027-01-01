@@ -12,7 +12,8 @@ data class RoomPlayer(
     val name: String,
     val avatar: String,
     var answer: Int? = null,
-    var answeredAt: Long? = null
+    var answeredAt: Long? = null,
+    var lastSeen: Long = System.currentTimeMillis()
 )
 
 class RoomServer : NanoHTTPD(8080) {
@@ -116,6 +117,7 @@ class RoomServer : NanoHTTPD(8080) {
                 if (player.answer != null) return json(409, JSONObject().put("error", "Ответ уже принят"))
                 player.answer = choice
                 player.answeredAt = System.currentTimeMillis()
+                player.lastSeen = System.currentTimeMillis()
                 json(200, JSONObject().put("ok", true))
             }
         } catch (_: Exception) { json(400, JSONObject().put("error", "Некорректный запрос")) }
@@ -123,7 +125,10 @@ class RoomServer : NanoHTTPD(8080) {
         return response(Response.Status.NOT_FOUND, "text/plain", "Not found")
     }
 
-    private fun snapshot(): JSONObject = synchronized(lock) {
+    private fun snapshot(playerId: String?): JSONObject = synchronized(lock) {
+        val now = System.currentTimeMillis()
+        players.removeAll { now - it.lastSeen > 30000L }
+        if (!playerId.isNullOrBlank()) players.firstOrNull { it.id == playerId }?.lastSeen = now
         val people = JSONArray()
         players.forEachIndexed { index, p ->
             val item = JSONObject().put("number", index + 1).put("id", p.id)
@@ -181,7 +186,8 @@ if(lastPhase!=='QUESTION')sent=false;$('#choices').innerHTML='';if(me.answered){
 else{$('#status').textContent=d.phase==='LOBBY'?'Ожидаем ведущего.':'Ожидание следующего вопроса';$('#question').textContent='';$('#choices').innerHTML='';$('#feedback').textContent='Оставь страницу открытой.'}
 lastPhase=d.phase}
 async function answer(choice){if(sent)return;sent=true;try{let r=await fetch('/api/answer',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({id:playerId,choice})});let d=await r.json();if(!r.ok)throw Error(d.error);$('#feedback').textContent='Ответ принят!';$('#choices').innerHTML=''}catch(e){sent=false;$('#feedback').textContent=e.message}}
-$('#leaveBtn').onclick=async()=>{try{await fetch('/api/leave',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({id:playerId})})}catch(e){}localStorage.removeItem('svoyhodPlayer');playerId='';$('#join').classList.remove('hidden');$('#game').classList.add('hidden');$('#subtitle').textContent='Ты вышел из комнаты'};\nfunction esc(s){return String(s).replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]))}
+$('#leaveBtn').onclick=async()=>{try{await fetch('/api/leave',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({id:playerId})})}catch(e){}localStorage.removeItem('svoyhodPlayer');playerId='';$('#join').classList.remove('hidden');$('#game').classList.add('hidden');$('#subtitle').textContent='Ты вышел из комнаты'};
+function esc(s){return String(s).replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]))}
 async function poll(){try{let r=await fetch('/api/state?id='+encodeURIComponent(playerId),{cache:'no-store'});render(await r.json())}catch(e){$('#status').textContent='Нет связи с телевизором'}setTimeout(poll,1000)}
 if(playerId){$('#join').classList.add('hidden');$('#game').classList.remove('hidden');poll()}
 </script></body></html>"""
