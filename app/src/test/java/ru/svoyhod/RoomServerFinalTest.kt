@@ -23,6 +23,8 @@ class RoomServerFinalTest {
 
     private fun post(path: String, body: JSONObject): Pair<Int, JSONObject> {
         val connection = URL("http://127.0.0.1:8080$path").openConnection() as HttpURLConnection
+        connection.connectTimeout = 5000
+        connection.readTimeout = 5000
         connection.requestMethod = "POST"
         connection.doOutput = true
         connection.setRequestProperty("Content-Type", "application/json")
