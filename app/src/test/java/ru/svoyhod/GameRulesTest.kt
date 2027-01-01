@@ -152,4 +152,59 @@ class GameRulesTest {
             assertFalse(final.resolved)
         }
     }
+
+    @Test fun finalWagerCannotBeChangedAfterSubmission() {
+        val player = PlayerStanding("p1", 500)
+        val final = FinalRoundState(mutableListOf("History", "Science"), listOf("p1"))
+        final.setWager(player, 200)
+        try {
+            final.setWager(player, 100)
+            fail("Expected a locked final wager to reject changes")
+        } catch (_: IllegalStateException) {
+            assertEquals(200, final.wagers["p1"])
+        }
+    }
+
+    @Test fun finalAnswerRequiresLockedWagerAndCannotBeChanged() {
+        val player = PlayerStanding("p1", 500)
+        val final = FinalRoundState(mutableListOf("History"), listOf("p1"))
+        try {
+            final.submitAnswer("p1", true)
+            fail("Expected answer before wager to be rejected")
+        } catch (_: IllegalArgumentException) {
+            assertTrue(final.answers.isEmpty())
+        }
+        final.setWager(player, 250)
+        final.submitAnswer("p1", true)
+        try {
+            final.submitAnswer("p1", false)
+            fail("Expected duplicate final answer to be rejected")
+        } catch (_: IllegalStateException) {
+            assertEquals(true, final.answers["p1"])
+        }
+    }
+
+    @Test fun finalRejectsWagersFromPlayersWhoDidNotQualify() {
+        val player = PlayerStanding("late", 100)
+        val final = FinalRoundState(mutableListOf("History"), listOf("winner"))
+        try {
+            final.setWager(player, 50)
+            fail("Expected a non-finalist to be rejected")
+        } catch (_: IllegalArgumentException) {
+            assertTrue(final.wagers.isEmpty())
+        }
+    }
+
+    @Test fun finalCannotEliminateThemeAfterWageringStarts() {
+        val player = PlayerStanding("p1", 500)
+        val final = FinalRoundState(mutableListOf("History", "Science"), listOf("p1"))
+        final.setWager(player, 100)
+        try {
+            final.eliminateTheme(0)
+            fail("Expected theme selection to lock once wagers begin")
+        } catch (_: IllegalStateException) {
+            assertEquals(listOf("History", "Science"), final.availableThemes)
+        }
+    }
+
 }
