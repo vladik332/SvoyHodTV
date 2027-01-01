@@ -1,6 +1,8 @@
 package ru.svoyhod
 
 import android.app.Activity
+import android.graphics.Bitmap
+import android.graphics.Color
 import android.os.Bundle
 import android.speech.tts.TextToSpeech
 import android.view.Gravity
@@ -10,12 +12,15 @@ import org.json.JSONObject
 import java.net.HttpURLConnection
 import java.net.URL
 import java.util.Locale
+import com.google.zxing.BarcodeFormat
+import com.google.zxing.qrcode.QRCodeWriter
 import kotlin.concurrent.thread
 
 class Q(val theme: String, val price: Int, val q: String, val a: String, var done: Boolean = false)
 
 class MainActivity : Activity() {
     private lateinit var tts: TextToSpeech
+    private var roomServer: RoomServer? = null
     private val prefs by lazy { getSharedPreferences("game", MODE_PRIVATE) }
     private var questions = listOf<Q>()
     private val scores = IntArray(10)
@@ -23,10 +28,11 @@ class MainActivity : Activity() {
     override fun onCreate(state: Bundle?) {
         super.onCreate(state)
         tts = TextToSpeech(this) { if (it == TextToSpeech.SUCCESS) tts.language = Locale("ru", "RU") }
+        roomServer = RoomServer().also { server -> runCatching { server.start(NanoHTTPD.SOCKET_READ_TIMEOUT, false) } }
         setup("")
     }
 
-    override fun onDestroy() { tts.shutdown(); super.onDestroy() }
+    override fun onDestroy() { runCatching { roomServer?.stop() }; tts.shutdown(); super.onDestroy() }
     private fun say(s: String) { tts.speak(s, TextToSpeech.QUEUE_FLUSH, null, "q") }
 
     private fun screen() = LinearLayout(this).apply {
@@ -43,6 +49,20 @@ class MainActivity : Activity() {
 
     private fun setup(message: String): Unit = screen().run {
         text("Свой ход", 40f)
+        text("Подключение игроков", 26f)
+        val roomUrl = roomServer?.localUrl()
+        if (roomUrl != null) {
+            text("Отсканируй QR-код телефоном. Все устройства должны быть в одной Wi-Fi сети.", 18f)
+            val matrix = QRCodeWriter().encode(roomUrl, BarcodeFormat.QR_CODE, 420, 420)
+            val qr = Bitmap.createBitmap(420, 420, Bitmap.Config.RGB_565)
+            for (x in 0 until 420) for (y in 0 until 420) qr.setPixel(x, y, if (matrix[x, y]) Color.BLACK else Color.WHITE)
+            addView(ImageView(context).apply { setImageBitmap(qr); adjustViewBounds = true },
+                LinearLayout.LayoutParams(320, 320).apply { gravity = Gravity.CENTER })
+            text(roomUrl, 22f)
+            text("Лимит комнаты: 10 игроков. Подключение с телефона через браузер.", 16f)
+        } else {
+            text("Подключи телевизор к Wi-Fi, чтобы показать QR-код для телефонов.", 18f)
+        }
         text("API-ключ Anthropic")
         val key = EditText(context).apply {
             setSingleLine()
