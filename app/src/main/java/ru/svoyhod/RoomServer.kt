@@ -31,6 +31,7 @@ class RoomServer : NanoHTTPD(8080) {
     private var finalThemes = mutableListOf<String>()
     private var finalQuestion: JSONObject? = null
     private var finalParticipantIds = emptySet<String>()
+    private var finalMaxWagers = emptyMap<String, Int>()
     private var finalResolved = false
 
     fun localUrl(): String? = try {
@@ -42,13 +43,14 @@ class RoomServer : NanoHTTPD(8080) {
             ?.let { "http://${it.hostAddress}:8080" }
     } catch (_: Exception) { null }
 
-    fun beginFinal(themes: List<String>, eligibleIds: List<String>, theme: String, text: String, options: List<String>) {
+    fun beginFinal(themes: List<String>, eligibleIds: List<String>, maxWagers: Map<String, Int>) {
         synchronized(lock) {
             finalThemes = themes.distinct().toMutableList()
             require(finalThemes.size >= 2)
             finalParticipantIds = eligibleIds.toSet()
+            finalMaxWagers = maxWagers.filterKeys { it in finalParticipantIds }
             players.forEach { it.finalWager = null; it.finalAnswer = null }
-            finalQuestion = JSONObject().put("theme", theme).put("text", text).put("options", JSONArray(options))
+            finalQuestion = null
             finalResolved = false
             phase = "FINAL_THEME"
             question = null
@@ -62,6 +64,8 @@ class RoomServer : NanoHTTPD(8080) {
         finalThemes.singleOrNull()
     }
 
+    fun setFinalQuestion(theme: String, text: String, options: List<String>) { synchronized(lock) { check(phase == "FINAL_WAGER"); finalQuestion = JSONObject().put("theme", theme).put("text", text).put("options", JSONArray(options)) } }
+
     fun finalWagersForHost(): List<String> = synchronized(lock) {
         players.filter { it.id in finalParticipantIds }.map { p -> "${p.avatar} ${p.name}: ${p.finalWager?.toString() ?: "ожидается"}" }
     }
@@ -74,7 +78,7 @@ class RoomServer : NanoHTTPD(8080) {
     fun finalAnswerValues(): Map<String, Int> = synchronized(lock) { players.filter { it.id in finalParticipantIds }.mapNotNull { p -> p.finalAnswer?.let { p.id to it } }.toMap() }
     fun finalParticipantIds(): Set<String> = synchronized(lock) { finalParticipantIds.toSet() }
 
-    fun startFinalAnswer() { synchronized(lock) { check(phase == "FINAL_WAGER"); check(players.filter { it.id in finalParticipantIds }.all { it.finalWager != null }); phase = "FINAL_ANSWER" } }
+    fun startFinalAnswer() { synchronized(lock) { check(phase == "FINAL_WAGER"); check(players.filter { it.id in finalParticipantIds }.all { it.finalWager != null }); check(finalQuestion != null); phase = "FINAL_ANSWER" } }
 
     fun revealFinal(correctIndex: Int, correctText: String) {
         synchronized(lock) {
@@ -216,7 +220,7 @@ class RoomServer : NanoHTTPD(8080) {
                 if (id !in finalParticipantIds) return json(403, JSONObject().put("error", "Ты не прошёл в финал"))
                 val p = players.firstOrNull { it.id == id } ?: return json(404, JSONObject().put("error", "Игрок не найден"))
                 if (p.finalWager != null) return json(409, JSONObject().put("error", "Ставка уже принята"))
-                if (value < 0 || value > 100000000) return json(400, JSONObject().put("error", "Недопустимая ставка"))
+                if (value < 0 || value > (finalMaxWagers[id] ?: 0)) return json(400, JSONObject().put("error", "Ставка не может превышать твой счёт"))
                 p.finalWager = value; p.lastSeen = System.currentTimeMillis()
                 json(200, JSONObject().put("ok", true))
             }
