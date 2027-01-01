@@ -410,7 +410,6 @@ class MainActivity : Activity() {
             minus = Button(context).apply {
                 text = if (secretEvent == SecretEvent.NO_RISK) "Без штрафа" else "−$eventAmount"
                 isEnabled = false
-                isEnabled = eligibleByAuction
                 setOnClickListener {
                     if (secretEvent != SecretEvent.NO_RISK) scores[playerId] = (scores[playerId] ?: 0) - eventAmount
                     player.text = "$playerName: ${scores[playerId]}"
