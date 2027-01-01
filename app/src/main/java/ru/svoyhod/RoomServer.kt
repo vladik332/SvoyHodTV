@@ -62,6 +62,12 @@ class RoomServer : NanoHTTPD(8080) {
         synchronized(lock) { phase = "LOBBY"; question = null; lastResult = null; deadline = 0L }
     }
 
+    fun playerNames(): List<String> = synchronized(lock) { players.map { it.name } }
+
+    fun snapshotForHost(): Pair<Int, Int> = synchronized(lock) {
+        players.count { it.answer != null } to players.size
+    }
+
     override fun serve(session: IHTTPSession): Response {
         val path = session.uri
         if (session.method == Method.OPTIONS) return response(Response.Status.OK, "text/plain", "").apply {
