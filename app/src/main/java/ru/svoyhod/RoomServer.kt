@@ -74,6 +74,8 @@ class RoomServer : NanoHTTPD(8080) {
     fun finalAnswerValues(): Map<String, Int> = synchronized(lock) { players.filter { it.id in finalParticipantIds }.mapNotNull { p -> p.finalAnswer?.let { p.id to it } }.toMap() }
     fun finalParticipantIds(): Set<String> = synchronized(lock) { finalParticipantIds.toSet() }
 
+    fun startFinalAnswer() { synchronized(lock) { check(phase == "FINAL_WAGER"); check(players.filter { it.id in finalParticipantIds }.all { it.finalWager != null }); phase = "FINAL_ANSWER" } }
+
     fun revealFinal(correctIndex: Int, correctText: String) {
         synchronized(lock) {
             check(phase == "FINAL_ANSWER")
