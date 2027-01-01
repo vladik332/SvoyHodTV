@@ -3,6 +3,8 @@ package ru.svoyhod
 import android.app.Activity
 import android.graphics.Bitmap
 import android.graphics.Color
+import android.graphics.drawable.GradientDrawable
+import android.graphics.drawable.StateListDrawable
 import android.os.Bundle
 import android.speech.tts.TextToSpeech
 import android.view.Gravity
@@ -66,14 +68,41 @@ class MainActivity : Activity() {
     private fun screen() = LinearLayout(this).apply {
         orientation = LinearLayout.VERTICAL
         setPadding(48, 32, 48, 32)
-        setContentView(ScrollView(this@MainActivity).also { it.addView(this) })
+        setContentView(ScrollView(this@MainActivity).also {
+            it.isFillViewport = true
+            it.background = GradientDrawable(GradientDrawable.Orientation.TL_BR,
+                intArrayOf(Color.parseColor("#0B0A1F"), Color.parseColor("#2B1466")))
+            it.addView(this)
+        })
+    }
+
+    private fun shape(color: String, stroke: String) = GradientDrawable().apply {
+        setColor(Color.parseColor(color)); cornerRadius = 24f; setStroke(4, Color.parseColor(stroke))
+    }
+
+    private fun cell() = LinearLayout.LayoutParams(-1, -2).apply { setMargins(8, 8, 8, 8) }
+
+    private fun style(b: Button) {
+        b.isAllCaps = false
+        b.stateListAnimator = null
+        b.setTextColor(Color.WHITE)
+        b.background = StateListDrawable().apply {
+            addState(intArrayOf(-android.R.attr.state_enabled), shape("#1AFFFFFF", "#1AFFFFFF"))
+            addState(intArrayOf(android.R.attr.state_focused), shape("#FF7A3D", "#FFFFFF"))
+            addState(intArrayOf(), shape("#4A2FB8", "#7C62E8"))
+        }
+        b.setPadding(32, 20, 32, 20)
+        b.setOnFocusChangeListener { v, focused ->
+            val k = if (focused) 1.05f else 1f
+            v.animate().scaleX(k).scaleY(k).setDuration(120).start()
+        }
     }
 
     private fun LinearLayout.text(s: String, size: Float = 24f) =
-        TextView(context).also { it.text = s; it.textSize = size; addView(it) }
+        TextView(context).also { it.text = s; it.textSize = size; it.setTextColor(Color.WHITE); it.setPadding(0, 8, 0, 8); addView(it) }
 
     private fun LinearLayout.button(s: String, click: (Button) -> Unit) =
-        Button(context).also { b -> b.text = s; b.textSize = 20f; b.setOnClickListener { click(b) }; addView(b) }
+        Button(context).also { b -> b.text = s; b.textSize = 20f; b.setOnClickListener { click(b) }; style(b); addView(b, cell()) }
 
     private fun setup(message: String): Unit = screen().run {
         roomServer?.lobby()
@@ -259,7 +288,8 @@ class MainActivity : Activity() {
                     isEnabled = !q.done
                     setOnClickListener { ask(q, themeIndex, questionIndex) }
                 }
-                row.addView(b)
+                style(b)
+                row.addView(b, LinearLayout.LayoutParams(0, -2, 1f).apply { setMargins(6, 6, 6, 6) })
             }
         }
         if (roundQuestions.isNotEmpty() && roundQuestions.all { it.done }) {
@@ -573,6 +603,8 @@ class MainActivity : Activity() {
             scoringButtons.add(plus)
             scoringButtons.add(minus)
             if (!eligibleByAuction) { restrictedScoringButtons.add(plus); restrictedScoringButtons.add(minus) }
+            style(plus)
+            style(minus)
             row.addView(plus)
             row.addView(minus)
         }
