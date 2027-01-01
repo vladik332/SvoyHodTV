@@ -14,6 +14,8 @@ data class RoomPlayer(
     var answer: Int? = null,
     var answeredAt: Long? = null,
     var eventValue: Int? = null,
+    var finalWager: Int? = null,
+    var finalAnswer: Int? = null,
     var lastSeen: Long = System.currentTimeMillis()
 )
 
@@ -26,6 +28,10 @@ class RoomServer : NanoHTTPD(8080) {
     private var lastResult: JSONObject? = null
     private var eventTitle: String? = null
     private var eventDescription: String? = null
+    private var finalThemes = mutableListOf<String>()
+    private var finalQuestion: JSONObject? = null
+    private var finalParticipantIds = emptySet<String>()
+    private var finalResolved = false
 
     fun localUrl(): String? = try {
         NetworkInterface.getNetworkInterfaces().toList()
@@ -35,6 +41,47 @@ class RoomServer : NanoHTTPD(8080) {
             .firstOrNull { !it.isLoopbackAddress && it.isSiteLocalAddress }
             ?.let { "http://${it.hostAddress}:8080" }
     } catch (_: Exception) { null }
+
+    fun beginFinal(themes: List<String>, eligibleIds: List<String>, theme: String, text: String, options: List<String>) {
+        synchronized(lock) {
+            finalThemes = themes.distinct().toMutableList()
+            require(finalThemes.size >= 2)
+            finalParticipantIds = eligibleIds.toSet()
+            players.forEach { it.finalWager = null; it.finalAnswer = null }
+            finalQuestion = JSONObject().put("theme", theme).put("text", text).put("options", JSONArray(options))
+            finalResolved = false
+            phase = "FINAL_THEME"
+            question = null
+        }
+    }
+
+    fun eliminateFinalTheme(index: Int): String? = synchronized(lock) {
+        if (phase != "FINAL_THEME" || finalThemes.size <= 1 || index !in finalThemes.indices) return@synchronized null
+        finalThemes.removeAt(index)
+        if (finalThemes.size == 1) phase = "FINAL_WAGER"
+        finalThemes.singleOrNull()
+    }
+
+    fun finalWagersForHost(): List<String> = synchronized(lock) {
+        players.filter { it.id in finalParticipantIds }.map { p -> "${p.avatar} ${p.name}: ${p.finalWager?.toString() ?: "ожидается"}" }
+    }
+
+    fun finalAnswersForHost(): List<String> = synchronized(lock) {
+        players.filter { it.id in finalParticipantIds }.map { p -> "${p.avatar} ${p.name}: ${p.finalAnswer?.let { (finalQuestion?.optJSONArray("options")?.optString(it) ?: "—") } ?: "ожидается"}" }
+    }
+
+    fun finalWagerValues(): Map<String, Int> = synchronized(lock) { players.filter { it.id in finalParticipantIds }.mapNotNull { p -> p.finalWager?.let { p.id to it } }.toMap() }
+    fun finalAnswerValues(): Map<String, Int> = synchronized(lock) { players.filter { it.id in finalParticipantIds }.mapNotNull { p -> p.finalAnswer?.let { p.id to it } }.toMap() }
+    fun finalParticipantIds(): Set<String> = synchronized(lock) { finalParticipantIds.toSet() }
+
+    fun revealFinal(correctIndex: Int, correctText: String) {
+        synchronized(lock) {
+            check(phase == "FINAL_ANSWER")
+            finalQuestion?.put("correctIndex", correctIndex)?.put("correctText", correctText)
+            finalResolved = true
+            phase = "FINAL_REVEAL"
+        }
+    }
 
     fun publishQuestion(theme: String, price: Int, text: String, options: List<String>, durationSeconds: Int = 60, eventTitle: String? = null, eventDescription: String? = null) {
         synchronized(lock) {
@@ -160,6 +207,31 @@ class RoomServer : NanoHTTPD(8080) {
                 json(200, JSONObject().put("ok", true))
             }
         } catch (_: Exception) { json(400, JSONObject().put("error", "Некорректный запрос")) }
+        if (path == "/api/final-wager" && session.method == Method.POST) return try {
+            val data = readBody(session); val id = data.optString("id"); val value = data.optInt("value", -1)
+            synchronized(lock) {
+                if (phase != "FINAL_WAGER") return json(409, JSONObject().put("error", "Сейчас ставки не принимаются"))
+                if (id !in finalParticipantIds) return json(403, JSONObject().put("error", "Ты не прошёл в финал"))
+                val p = players.firstOrNull { it.id == id } ?: return json(404, JSONObject().put("error", "Игрок не найден"))
+                if (p.finalWager != null) return json(409, JSONObject().put("error", "Ставка уже принята"))
+                if (value < 0 || value > 100000000) return json(400, JSONObject().put("error", "Недопустимая ставка"))
+                p.finalWager = value; p.lastSeen = System.currentTimeMillis()
+                json(200, JSONObject().put("ok", true))
+            }
+        } catch (_: Exception) { json(400, JSONObject().put("error", "Некорректная ставка")) }
+        if (path == "/api/final-answer" && session.method == Method.POST) return try {
+            val data = readBody(session); val id = data.optString("id"); val choice = data.optInt("choice", -1)
+            synchronized(lock) {
+                if (phase != "FINAL_ANSWER") return json(409, JSONObject().put("error", "Финальный ответ сейчас закрыт"))
+                if (id !in finalParticipantIds) return json(403, JSONObject().put("error", "Ты не участвуешь в финале"))
+                val p = players.firstOrNull { it.id == id } ?: return json(404, JSONObject().put("error", "Игрок не найден"))
+                val opts = finalQuestion?.optJSONArray("options") ?: return json(409, JSONObject().put("error", "Вопрос не найден"))
+                if (choice !in 0 until opts.length()) return json(400, JSONObject().put("error", "Выбери вариант"))
+                if (p.finalAnswer != null) return json(409, JSONObject().put("error", "Ответ уже отправлен"))
+                p.finalAnswer = choice; p.lastSeen = System.currentTimeMillis()
+                json(200, JSONObject().put("ok", true))
+            }
+        } catch (_: Exception) { json(400, JSONObject().put("error", "Некорректный ответ")) }
         if (path == "/api/state" && session.method == Method.GET) return json(200, snapshot(session.parameters["id"]?.firstOrNull()))
         return response(Response.Status.NOT_FOUND, "text/plain", "Not found")
     }
@@ -179,7 +251,10 @@ class RoomServer : NanoHTTPD(8080) {
         val q = question?.let { JSONObject(it.toString()).apply {
             if (phase != "REVEAL") { remove("correctIndex"); remove("correctText") }
         } }
-        JSONObject().put("phase", phase).put("players", people).put("limit", 10)
+        val fq = finalQuestion?.let { JSONObject(it.toString()).apply { if (phase != "FINAL_REVEAL") { remove("correctIndex"); remove("correctText") } } }
+        val finalPeople = JSONArray()
+        players.filter { it.id in finalParticipantIds }.forEach { p -> finalPeople.put(JSONObject().put("id",p.id).put("name",p.name).put("avatar",p.avatar).put("wagered",p.finalWager != null).put("answered",p.finalAnswer != null)) }
+        JSONObject().put("phase", phase).put("players", people).put("finalPlayers", finalPeople).put("finalThemes", JSONArray(finalThemes)).put("finalQuestion", fq).put("finalWagered", players.count { it.id in finalParticipantIds && it.finalWager != null }).put("finalAnswered", players.count { it.id in finalParticipantIds && it.finalAnswer != null }).put("limit", 10)
             .put("eventTitle", eventTitle ?: JSONObject.NULL).put("eventDescription", eventDescription ?: JSONObject.NULL)
             .put("question", q).put("remainingSeconds", remaining)
             .put("answeredCount", players.count { it.answer != null })
@@ -222,9 +297,15 @@ function render(d){let me=d.players.find(p=>p.id===playerId);if(!me){localStorag
 $('#players').innerHTML='В комнате: '+d.players.map(p=>p.avatar+' '+esc(p.name)+(p.answered?' ✓':'')).join(' · ');
 if(d.phase==='QUESTION'&&d.question){let q=d.question;$('#status').innerHTML=(d.eventTitle?'<div class="muted"><b>'+esc(d.eventTitle)+'</b><br>'+esc(d.eventDescription||'')+'</div>':'')+'<div class="timer">'+d.remainingSeconds+' сек.</div><div class="muted">'+d.answeredCount+'/'+d.players.length+' ответили</div>';$('#question').innerHTML='<h2>'+esc(q.theme)+' · '+q.price+' очков</h2><h2>'+esc(q.text)+'</h2>';
 if(lastPhase!=='QUESTION')sent=false;$('#choices').innerHTML='';if((d.eventTitle==='АУКЦИОН'||d.eventTitle==='СТАВКА')&&!me.eventSubmitted){let wrap=document.createElement('div');let field=document.createElement('input');field.type='number';field.min='0';field.max='1000000';field.placeholder=d.eventTitle==='АУКЦИОН'?'Твоя ставка в торгах':'Размер ставки';let send=document.createElement('button');send.className='choice';send.textContent='Отправить';send.onclick=()=>eventAction(Number(field.value));wrap.append(field,send);$('#choices').append(wrap);$('#feedback').textContent='Отправь число ведущему.'}else if(me.answered){$('#feedback').textContent='Ответ принят. Ждём остальных игроков.'}else{q.options.forEach((v,i)=>{let b=document.createElement('button');b.className='choice';b.textContent=(i+1)+'. '+v;b.onclick=()=>answer(i);$('#choices').append(b)});$('#feedback').textContent=(d.eventTitle==='АУКЦИОН'||d.eventTitle==='СТАВКА')?'Ставка принята. Теперь выбери ответ.':'Выбери один вариант ответа.'}
-}else if(d.phase==='REVEAL'&&d.question){$('#status').textContent='Ответ раскрыт';$('#question').innerHTML='<h2>'+esc(d.question.text)+'</h2><h2 class="good">Правильный ответ: '+esc(d.question.correctText)+'</h2>';$('#choices').innerHTML='';$('#feedback').textContent=me.answer===d.question.correctIndex?'Твой ответ верный!':'Раунд завершён.'}
+}else if(d.phase==='FINAL_THEME'){ $('#status').textContent='Финал: выбор темы'; $('#question').textContent='На телевизоре ведущий убирает темы по одной.'; $('#choices').innerHTML=''; $('#feedback').textContent='Участвуют игроки с положительным счётом.' }
+else if(d.phase==='FINAL_WAGER'){ $('#status').textContent='Финал: ставки · '+d.finalWagered+'/'+d.finalPlayers.length; $('#question').innerHTML='<h2>Тема: '+esc(d.finalThemes[0]||'')+'</h2><p>Только участники финала могут сделать ставку в пределах своего счёта.</p>'; $('#choices').innerHTML=''; if(d.finalPlayers.some(p=>p.id===playerId)&&!d.finalPlayers.find(p=>p.id===playerId).wagered){let f=document.createElement('input');f.type='number';f.min='0';f.placeholder='Твоя ставка';let b=document.createElement('button');b.className='choice';b.textContent='Зафиксировать ставку';b.onclick=()=>finalWager(Number(f.value));$('#choices').append(f,b)}else $('#feedback').textContent='Ставка зафиксирована или ты не прошёл в финал.' }
+else if(d.phase==='FINAL_ANSWER'){ let q=d.finalQuestion; $('#status').textContent='Финал: ответ · '+d.finalAnswered+'/'+d.finalPlayers.length; $('#question').innerHTML='<h2>'+esc(q.theme)+'</h2><h2>'+esc(q.text)+'</h2>'; $('#choices').innerHTML=''; let mef=d.finalPlayers.find(p=>p.id===playerId); if(mef&&!mef.answered){q.options.forEach((v,i)=>{let b=document.createElement('button');b.className='choice';b.textContent=(i+1)+'. '+v;b.onclick=()=>finalAnswer(i);$('#choices').append(b)})}else $('#feedback').textContent='Ответ принят или ты не участвуешь в финале.' }
+else if(d.phase==='FINAL_REVEAL'){ $('#status').textContent='Финал завершён'; $('#question').innerHTML='<h2>Правильный ответ: '+esc(d.finalQuestion.correctText)+'</h2>'; $('#choices').innerHTML=''; $('#feedback').textContent='Результаты финала объявляет ведущий на телевизоре.' }
+else if(d.phase==='REVEAL'&&d.question){$('#status').textContent='Ответ раскрыт';$('#question').innerHTML='<h2>'+esc(d.question.text)+'</h2><h2 class="good">Правильный ответ: '+esc(d.question.correctText)+'</h2>';$('#choices').innerHTML='';$('#feedback').textContent=me.answer===d.question.correctIndex?'Твой ответ верный!':'Раунд завершён.'}
 else{$('#status').textContent=d.phase==='LOBBY'?'Ожидаем ведущего.':'Ожидание следующего вопроса';$('#question').textContent='';$('#choices').innerHTML='';$('#feedback').textContent='Оставь страницу открытой.'}
 lastPhase=d.phase}
+async function finalWager(value){try{let r=await fetch('/api/final-wager',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({id:playerId,value})});let d=await r.json();if(!r.ok)throw Error(d.error);$('#feedback').textContent='Финальная ставка принята';await poll()}catch(e){$('#feedback').textContent=e.message}}
+async function finalAnswer(choice){try{let r=await fetch('/api/final-answer',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({id:playerId,choice})});let d=await r.json();if(!r.ok)throw Error(d.error);$('#feedback').textContent='Финальный ответ принят';$('#choices').innerHTML=''}catch(e){$('#feedback').textContent=e.message}}
 async function eventAction(value){if(!Number.isInteger(value)||value<0){$('#feedback').textContent='Введи неотрицательное число';return}try{let r=await fetch('/api/event-action',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({id:playerId,value})});let d=await r.json();if(!r.ok)throw Error(d.error);$('#feedback').textContent='Ставка принята!';await poll()}catch(e){$('#feedback').textContent=e.message}}
 async function answer(choice){if(sent)return;sent=true;try{let r=await fetch('/api/answer',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({id:playerId,choice})});let d=await r.json();if(!r.ok)throw Error(d.error);$('#feedback').textContent='Ответ принят!';$('#choices').innerHTML=''}catch(e){sent=false;$('#feedback').textContent=e.message}}
 $('#leaveBtn').onclick=async()=>{try{await fetch('/api/leave',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({id:playerId})})}catch(e){}localStorage.removeItem('svoyhodPlayer');playerId='';$('#join').classList.remove('hidden');$('#game').classList.add('hidden');$('#subtitle').textContent='Ты вышел из комнаты'};
