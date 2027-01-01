@@ -7,80 +7,169 @@ import java.net.Inet4Address
 import java.net.NetworkInterface
 import java.util.UUID
 
-data class RoomPlayer(val id: String, val name: String, val avatar: String)
+data class RoomPlayer(
+    val id: String,
+    val name: String,
+    val avatar: String,
+    var answer: Int? = null,
+    var answeredAt: Long? = null
+)
 
 class RoomServer : NanoHTTPD(8080) {
     private val lock = Any()
     private val players = mutableListOf<RoomPlayer>()
+    private var phase = "LOBBY"
+    private var question: JSONObject? = null
+    private var deadline = 0L
+    private var lastResult: JSONObject? = null
 
-    fun localUrl(): String? {
-        return try {
-            NetworkInterface.getNetworkInterfaces().toList()
-                .flatMap { it.inetAddresses.toList() }
-                .filterIsInstance<Inet4Address>()
-                .firstOrNull { !it.isLoopbackAddress && it.isSiteLocalAddress }
-                ?.let { "http://${it.hostAddress}:8080" }
-        } catch (_: Exception) { null }
+    fun localUrl(): String? = try {
+        NetworkInterface.getNetworkInterfaces().toList()
+            .filter { it.isUp && !it.isLoopback }
+            .flatMap { it.inetAddresses.toList() }
+            .filterIsInstance<Inet4Address>()
+            .firstOrNull { !it.isLoopbackAddress && it.isSiteLocalAddress }
+            ?.let { "http://${it.hostAddress}:8080" }
+    } catch (_: Exception) { null }
+
+    fun publishQuestion(theme: String, price: Int, text: String, options: List<String>, durationSeconds: Int = 60) {
+        synchronized(lock) {
+            question = JSONObject()
+                .put("theme", theme)
+                .put("price", price)
+                .put("text", text)
+                .put("options", JSONArray(options))
+            players.forEach { it.answer = null; it.answeredAt = null }
+            deadline = System.currentTimeMillis() + durationSeconds * 1000L
+            lastResult = null
+            phase = "QUESTION"
+        }
+    }
+
+    fun revealAnswer(correctIndex: Int, correctText: String) {
+        synchronized(lock) {
+            phase = "REVEAL"
+            question?.put("correctIndex", correctIndex)?.put("correctText", correctText)
+            lastResult = JSONObject().put("correctIndex", correctIndex).put("correctText", correctText)
+        }
+    }
+
+    fun closeQuestion() {
+        synchronized(lock) { phase = "BOARD"; question = null; lastResult = null; deadline = 0L }
+    }
+
+    fun lobby() {
+        synchronized(lock) { phase = "LOBBY"; question = null; lastResult = null; deadline = 0L }
     }
 
     override fun serve(session: IHTTPSession): Response {
         val path = session.uri
-        if (session.method == Method.OPTIONS) {
-            return newFixedLengthResponse(Response.Status.OK, "text/plain", "").apply {
-                addHeader("Access-Control-Allow-Origin", "*")
-                addHeader("Access-Control-Allow-Methods", "GET, POST, OPTIONS")
-                addHeader("Access-Control-Allow-Headers", "Content-Type")
+        if (session.method == Method.OPTIONS) return response(Response.Status.OK, "text/plain", "").apply {
+            addHeader("Access-Control-Allow-Origin", "*")
+            addHeader("Access-Control-Allow-Methods", "GET, POST, OPTIONS")
+            addHeader("Access-Control-Allow-Headers", "Content-Type")
+        }
+        if (path == "/" && session.method == Method.GET) return response(Response.Status.OK, "text/html; charset=utf-8", PAGE)
+        if (path == "/api/join" && session.method == Method.POST) return try {
+            val data = readBody(session)
+            val name = data.optString("name").trim().take(20)
+            val avatar = data.optString("avatar", "🙂").take(8)
+            if (name.isBlank()) return json(400, JSONObject().put("error", "Введите имя"))
+            synchronized(lock) {
+                if (players.size >= 10) return json(409, JSONObject().put("error", "Комната заполнена"))
+                if (phase != "LOBBY" && phase != "BOARD") return json(409, JSONObject().put("error", "Игра уже идёт"))
+                if (players.any { it.name.equals(name, true) }) return json(409, JSONObject().put("error", "Это имя уже занято"))
+                val player = RoomPlayer(UUID.randomUUID().toString(), name, avatar)
+                players.add(player)
+                json(200, JSONObject().put("id", player.id).put("name", player.name))
             }
-        }
-        if (path == "/" && session.method == Method.GET) {
-            return newFixedLengthResponse(Response.Status.OK, "text/html; charset=utf-8", PAGE)
-        }
-        if (path == "/api/join" && session.method == Method.POST) {
-            return try {
-                val files = HashMap<String, String>()
-                session.parseBody(files)
-                val data = JSONObject(files["postData"] ?: "{}")
-                val name = data.optString("name").trim().take(20)
-                val avatar = data.optString("avatar", "🙂").take(8)
-                if (name.isBlank()) return json(400, JSONObject().put("error", "Введите имя"))
-                synchronized(lock) {
-                    if (players.size >= 10) return json(409, JSONObject().put("error", "Комната заполнена"))
-                    val player = RoomPlayer(UUID.randomUUID().toString(), name, avatar)
-                    players.add(player)
-                    json(200, JSONObject().put("id", player.id).put("name", player.name))
-                }
-            } catch (_: Exception) { json(400, JSONObject().put("error", "Некорректный запрос")) }
-        }
-        if (path == "/api/leave" && session.method == Method.POST) {
-            val files = HashMap<String, String>()
-            return try {
-                session.parseBody(files)
-                val id = JSONObject(files["postData"] ?: "{}").optString("id")
-                synchronized(lock) { players.removeAll { it.id == id } }
+        } catch (_: Exception) { json(400, JSONObject().put("error", "Некорректный запрос")) }
+        if (path == "/api/leave" && session.method == Method.POST) return try {
+            val id = readBody(session).optString("id")
+            synchronized(lock) { players.removeAll { it.id == id } }
+            json(200, JSONObject().put("ok", true))
+        } catch (_: Exception) { json(400, JSONObject().put("error", "Некорректный запрос")) }
+        if (path == "/api/answer" && session.method == Method.POST) return try {
+            val data = readBody(session)
+            val id = data.optString("id")
+            val choice = data.optInt("choice", -1)
+            synchronized(lock) {
+                if (phase != "QUESTION") return json(409, JSONObject().put("error", "Сейчас нельзя отвечать"))
+                if (System.currentTimeMillis() > deadline) return json(409, JSONObject().put("error", "Время вышло"))
+                val player = players.firstOrNull { it.id == id } ?: return json(404, JSONObject().put("error", "Игрок не найден"))
+                val options = question?.optJSONArray("options")
+                if (options == null || choice !in 0 until options.length()) return json(400, JSONObject().put("error", "Выбери вариант ответа"))
+                if (player.answer != null) return json(409, JSONObject().put("error", "Ответ уже принят"))
+                player.answer = choice
+                player.answeredAt = System.currentTimeMillis()
                 json(200, JSONObject().put("ok", true))
-            } catch (_: Exception) { json(400, JSONObject().put("error", "Некорректный запрос")) }
+            }
+        } catch (_: Exception) { json(400, JSONObject().put("error", "Некорректный запрос")) }
+        if (path == "/api/state" && session.method == Method.GET) return json(200, snapshot())
+        return response(Response.Status.NOT_FOUND, "text/plain", "Not found")
+    }
+
+    private fun snapshot(): JSONObject = synchronized(lock) {
+        val people = JSONArray()
+        players.forEachIndexed { index, p ->
+            val item = JSONObject().put("number", index + 1).put("id", p.id)
+                .put("name", p.name).put("avatar", p.avatar).put("answered", p.answer != null)
+            if (phase == "REVEAL" && p.answer != null) item.put("answer", p.answer)
+            people.put(item)
         }
-        if (path == "/api/state" && session.method == Method.GET) {
-            val array = JSONArray()
-            synchronized(lock) { players.forEachIndexed { index, p ->
-                array.put(JSONObject().put("number", index + 1).put("id", p.id).put("name", p.name).put("avatar", p.avatar))
-            } }
-            return json(200, JSONObject().put("players", array).put("limit", 10))
-        }
-        return newFixedLengthResponse(Response.Status.NOT_FOUND, "text/plain", "Not found")
+        val remaining = if (phase == "QUESTION") ((deadline - System.currentTimeMillis()).coerceAtLeast(0L) / 1000L).toInt() else 0
+        val q = question?.let { JSONObject(it.toString()).apply {
+            if (phase != "REVEAL") remove("correctIndex").remove("correctText")
+        } }
+        JSONObject().put("phase", phase).put("players", people).put("limit", 10)
+            .put("question", q).put("remainingSeconds", remaining)
+            .put("answeredCount", players.count { it.answer != null })
+    }
+
+    private fun readBody(session: IHTTPSession): JSONObject {
+        val files = HashMap<String, String>()
+        session.parseBody(files)
+        return JSONObject(files["postData"] ?: "{}")
     }
 
     private fun json(status: Int, body: JSONObject): Response {
-        val code = when (status) { 200 -> Response.Status.OK; 409 -> Response.Status.CONFLICT; else -> Response.Status.BAD_REQUEST }
-        return newFixedLengthResponse(code, "application/json; charset=utf-8", body.toString()).apply {
-            addHeader("Access-Control-Allow-Origin", "*")
+        val code = when (status) {
+            200 -> Response.Status.OK
+            404 -> Response.Status.NOT_FOUND
+            409 -> Response.Status.CONFLICT
+            else -> Response.Status.BAD_REQUEST
         }
+        return response(code, "application/json; charset=utf-8", body.toString())
     }
 
+    private fun response(status: Response.Status, mime: String, body: String): Response =
+        newFixedLengthResponse(status, mime, body).apply {
+            addHeader("Access-Control-Allow-Origin", "*")
+            addHeader("Cache-Control", "no-store")
+        }
+
     companion object {
-        private val PAGE = """<!doctype html><html lang="ru"><meta name="viewport" content="width=device-width,initial-scale=1"><meta charset="utf-8"><title>Свой ход</title>
-<style>*{box-sizing:border-box}body{margin:0;background:#101522;color:#fff;font:18px Arial;display:grid;min-height:100vh;place-items:center;padding:22px}.card{width:min(440px,100%);background:#1c2638;border-radius:24px;padding:26px;box-shadow:0 12px 40px #0006}h1{margin:0 0 8px;font-size:32px}p{color:#b9c5d8}input,button{width:100%;padding:16px;border:0;border-radius:13px;font-size:18px;margin-top:12px}input{background:#fff;color:#111}button{background:#7c9cff;color:#081020;font-weight:bold}.avatars{display:flex;gap:8px;flex-wrap:wrap;margin-top:14px}.avatars button{width:52px;padding:10px;margin:0;background:#33425b;color:white}.avatars button.sel{background:#7c9cff}#msg{min-height:26px;color:#ffb6a8}</style>
-<div class="card"><h1>Свой ход</h1><p>Подключение к игровой комнате. Придумай имя и выбери аватар.</p><input id="name" maxlength="20" placeholder="Твоё имя"><div class="avatars" id="avatars"></div><button id="join">Войти в игру</button><div id="msg"></div><div id="ok" hidden>Ты в игре! Оставь эту страницу открытой.</div></div>
-<script>let avatar='😀';const choices=['😀','😎','🦊','🐼','🐸','🐱','🐯','🐵','🦄','🤖'];const box=document.querySelector('#avatars');choices.forEach(a=>{let b=document.createElement('button');b.textContent=a;if(a===avatar)b.classList.add('sel');b.onclick=()=>{avatar=a;[...box.children].forEach(x=>x.classList.toggle('sel',x.textContent===a))};box.append(b)});document.querySelector('#join').onclick=async()=>{let name=document.querySelector('#name').value.trim();if(!name){document.querySelector('#msg').textContent='Введи имя';return}try{let r=await fetch('/api/join',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({name,avatar})});let d=await r.json();if(!r.ok)throw Error(d.error||'Ошибка');document.querySelector('#msg').textContent='';document.querySelector('#ok').hidden=false;document.querySelector('#join').disabled=true;document.querySelector('#name').disabled=true;localStorage.svoyhodPlayer=d.id}catch(e){document.querySelector('#msg').textContent=e.message}};</script></html>"""
+        private val PAGE = """<!doctype html><html lang="ru"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="theme-color" content="#101522"><title>Свой ход</title>
+<style>
+*{box-sizing:border-box}body{margin:0;background:radial-gradient(circle at top,#253654,#101522 65%);color:#fff;font:17px system-ui,Arial;min-height:100vh;padding:20px;display:grid;place-items:center}.card{width:min(500px,100%);background:#1b2639;border:1px solid #ffffff18;border-radius:26px;padding:24px;box-shadow:0 18px 55px #0007}h1{font-size:30px;margin:0 0 8px}p,.muted{color:#b9c5d8}.muted{font-size:14px}input,button{width:100%;padding:15px;border:0;border-radius:14px;font-size:17px;margin-top:12px}input{background:#fff;color:#111}.primary{background:#91adff;color:#10182a;font-weight:800}.choice{background:#33445f;color:#fff;text-align:left}.choice:disabled{opacity:.6}.avatars{display:flex;gap:8px;flex-wrap:wrap;margin:15px 0}.avatars button{width:48px;padding:10px;margin:0;background:#33425b;color:white}.avatars button.sel{background:#91adff;color:#10182a}.hidden{display:none}.timer{font-size:38px;font-weight:800;color:#a9c1ff}.player{padding:10px 0;border-bottom:1px solid #ffffff18}.good{color:#8ce5b2}.bad{color:#ffb5a8}
+</style></head><body><main class="card"><h1>Свой ход</h1><p id="subtitle">Подключение к игровой комнате</p>
+<section id="join"><input id="name" maxlength="20" placeholder="Твоё имя"><div class="avatars" id="avatars"></div><button class="primary" id="joinBtn">Войти в игру</button></section>
+<section id="game" class="hidden"><div id="status" class="muted">Ожидание начала игры</div><div id="question"></div><div id="choices"></div><div id="feedback"></div><div id="players" class="muted"></div></section>
+</main><script>
+const $=s=>document.querySelector(s);let avatar='😀',playerId=localStorage.svoyhodPlayer||'',sent=false,lastPhase='';
+const choices=['😀','😎','🦊','🐼','🐸','🐱','🐯','🐵','🦄','🤖'];choices.forEach(a=>{let b=document.createElement('button');b.textContent=a;if(a===avatar)b.classList.add('sel');b.onclick=()=>{avatar=a;[...$('#avatars').children].forEach(x=>x.classList.toggle('sel',x.textContent===a))};$('#avatars').append(b)});
+$('#joinBtn').onclick=async()=>{let name=$('#name').value.trim();if(!name){$('#subtitle').textContent='Введи имя';return}try{let r=await fetch('/api/join',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({name,avatar})});let d=await r.json();if(!r.ok)throw Error(d.error);playerId=d.id;localStorage.svoyhodPlayer=playerId;$('#join').classList.add('hidden');$('#game').classList.remove('hidden');poll()}catch(e){$('#subtitle').textContent=e.message}};
+function render(d){let me=d.players.find(p=>p.id===playerId);if(!me){$('#join').classList.remove('hidden');$('#game').classList.add('hidden');return}
+$('#players').innerHTML='В комнате: '+d.players.map(p=>p.avatar+' '+esc(p.name)+(p.answered?' ✓':'')).join(' · ');
+if(d.phase==='QUESTION'&&d.question){let q=d.question;$('#status').innerHTML='<div class="timer">'+d.remainingSeconds+' сек.</div><div class="muted">'+d.answeredCount+'/'+d.players.length+' ответили</div>';$('#question').innerHTML='<h2>'+esc(q.theme)+' · '+q.price+' очков</h2><h2>'+esc(q.text)+'</h2>';
+if(lastPhase!=='QUESTION')sent=false;$('#choices').innerHTML='';if(me.answered){$('#feedback').textContent='Ответ принят. Ждём остальных игроков.'}else{q.options.forEach((v,i)=>{let b=document.createElement('button');b.className='choice';b.textContent=(i+1)+'. '+v;b.onclick=()=>answer(i);$('#choices').append(b)});$('#feedback').textContent='Выбери один вариант ответа.'}
+}else if(d.phase==='REVEAL'&&d.question){$('#status').textContent='Ответ раскрыт';$('#question').innerHTML='<h2>'+esc(d.question.text)+'</h2><h2 class="good">Правильный ответ: '+esc(d.question.correctText)+'</h2>';$('#choices').innerHTML='';$('#feedback').textContent=me.answer===d.question.correctIndex?'Твой ответ верный!':'Раунд завершён.'}
+else{$('#status').textContent=d.phase==='LOBBY'?'Ожидаем ведущего.':'Ожидание следующего вопроса';$('#question').textContent='';$('#choices').innerHTML='';$('#feedback').textContent='Оставь страницу открытой.'}
+lastPhase=d.phase}
+async function answer(choice){if(sent)return;sent=true;try{let r=await fetch('/api/answer',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({id:playerId,choice})});let d=await r.json();if(!r.ok)throw Error(d.error);$('#feedback').textContent='Ответ принят!';$('#choices').innerHTML=''}catch(e){sent=false;$('#feedback').textContent=e.message}}
+function esc(s){return String(s).replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]))}
+async function poll(){try{let r=await fetch('/api/state',{cache:'no-store'});render(await r.json())}catch(e){$('#status').textContent='Нет связи с телевизором'}setTimeout(poll,1000)}
+if(playerId){$('#join').classList.add('hidden');$('#game').classList.remove('hidden');poll()}
+</script></body></html>"""
     }
 }
