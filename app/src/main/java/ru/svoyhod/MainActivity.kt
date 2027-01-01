@@ -258,6 +258,7 @@ class MainActivity : Activity() {
         val answer = text("", 24f)
         val scoringButtons = mutableListOf<Button>()
         var revealed = false
+        lateinit var revealAnswers: () -> Unit
         val started = System.currentTimeMillis()
         val tick = object : Runnable {
             override fun run() {
@@ -273,7 +274,7 @@ class MainActivity : Activity() {
                 }
             }
         }
-        val revealAnswers = {
+        revealAnswers = {
             if (!revealed) {
                 revealed = true
                 timer.removeCallbacks(tick)
