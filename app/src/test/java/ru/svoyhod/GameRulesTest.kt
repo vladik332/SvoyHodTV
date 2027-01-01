@@ -119,4 +119,37 @@ class GameRulesTest {
         )
         assertEquals(listOf("first", "second"), GameRules.eligibleForFinal(players).map { it.id })
     }
+
+    @Test fun finalCannotAwardScoresTwice() {
+        val player = PlayerStanding("p1", 500)
+        val final = FinalRoundState(mutableListOf("Science"), listOf("p1"))
+        final.setWager(player, 200)
+        final.submitAnswer("p1", true)
+        final.resolve(mapOf("p1" to player))
+        assertEquals(700, player.score)
+        try {
+            final.resolve(mapOf("p1" to player))
+            fail("Expected duplicate final settlement to be rejected")
+        } catch (_: IllegalStateException) {
+            assertEquals(700, player.score)
+        }
+    }
+
+    @Test fun finalSettlementRequiresEveryParticipantRecord() {
+        val alice = PlayerStanding("alice", 500)
+        val bob = PlayerStanding("bob", 400)
+        val final = FinalRoundState(mutableListOf("History"), listOf("alice", "bob"))
+        final.setWager(alice, 100)
+        final.setWager(bob, 100)
+        final.submitAnswer("alice", true)
+        final.submitAnswer("bob", false)
+        try {
+            final.resolve(mapOf("alice" to alice))
+            fail("Expected missing participant to reject settlement")
+        } catch (_: IllegalArgumentException) {
+            assertEquals(500, alice.score)
+            assertEquals(400, bob.score)
+            assertFalse(final.resolved)
+        }
+    }
 }
