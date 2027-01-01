@@ -258,7 +258,7 @@ class MainActivity : Activity() {
         val answer = text("", 24f)
         val scoringButtons = mutableListOf<Button>()
         var revealed = false
-        lateinit var revealAnswers: () -> Unit
+        var revealAnswers: (() -> Unit)? = null
         val started = System.currentTimeMillis()
         val tick = object : Runnable {
             override fun run() {
@@ -268,7 +268,7 @@ class MainActivity : Activity() {
                 val snap = roomServer?.snapshotForHost()
                 counter.text = "Осталось: $remaining сек. · Ответили: ${snap?.first ?: 0}/${snap?.second ?: 0}"
                 if (remaining == 0 || ((snap?.second ?: 0) > 0 && snap?.first == snap?.second)) {
-                    revealAnswers()
+                    revealAnswers?.invoke()
                 } else {
                     timer.postDelayed(this, 1000)
                 }
@@ -289,7 +289,7 @@ class MainActivity : Activity() {
         }
         timer.post(tick)
         button("Завершить ответы и показать правильный ответ") {
-            revealAnswers()
+            revealAnswers?.invoke()
         }.requestFocus()
         text("Начисление очков ведущим", 24f)
         val players = roomServer?.playerInfo().orEmpty()
