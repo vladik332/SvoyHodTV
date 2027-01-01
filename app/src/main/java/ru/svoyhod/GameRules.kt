@@ -133,6 +133,7 @@ data class FinalRoundState(
     fun setWager(player: PlayerStanding, wager: Int) {
         check(!resolved) { "Финал уже завершён" }
         require(player.id in participants) { "Игрок не участвует в финале" }
+        check(player.id !in wagers) { "Ставка уже зафиксирована" }
         GameRules.validateFinalWager(player, wager)
         wagers[player.id] = wager
     }
