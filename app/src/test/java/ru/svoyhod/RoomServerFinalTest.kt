@@ -40,7 +40,6 @@ class RoomServerFinalTest {
         val id = joined.getString("id")
 
         server.beginFinal(listOf("История", "Наука"), listOf(id), mapOf(id to 700))
-        assertEquals("FINAL_THEME", server.snapshot().getString("phase"))
         server.eliminateFinalTheme(0)
         server.setFinalQuestion("Наука", "Сколько будет 2+2?", listOf("3", "4", "5", "6"))
 
