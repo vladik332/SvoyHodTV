@@ -84,6 +84,8 @@ class RoomServer : NanoHTTPD(8080) {
         players.count { it.answer != null } to players.size
     }
 
+    fun eventValue(playerId: String): Int? = synchronized(lock) { players.firstOrNull { it.id == playerId }?.eventValue }
+
     fun eventActionsForHost(): List<String> = synchronized(lock) {
         players.mapNotNull { p -> p.eventValue?.let { "${p.avatar} ${p.name}: ${it}" } }
     }
