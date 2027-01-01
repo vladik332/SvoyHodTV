@@ -68,6 +68,14 @@ class RoomServer : NanoHTTPD(8080) {
         players.count { it.answer != null } to players.size
     }
 
+    fun answersForHost(): List<String> = synchronized(lock) {
+        val options = question?.optJSONArray("options")
+        players.map { p ->
+            val selected = p.answer?.let { index -> options?.optString(index, "—") } ?: "Нет ответа"
+            "${p.avatar} ${p.name}: $selected"
+        }
+    }
+
     override fun serve(session: IHTTPSession): Response {
         val path = session.uri
         if (session.method == Method.OPTIONS) return response(Response.Status.OK, "text/plain", "").apply {
