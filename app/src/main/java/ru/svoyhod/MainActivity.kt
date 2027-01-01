@@ -17,7 +17,15 @@ import fi.iki.elonen.NanoHTTPD
 import com.google.zxing.qrcode.QRCodeWriter
 import kotlin.concurrent.thread
 
-class Q(val theme: String, val price: Int, val q: String, val a: String, var done: Boolean = false)
+data class Q(
+    val theme: String,
+    val price: Int,
+    val q: String,
+    val a: String,
+    val options: List<String>,
+    val answerIndex: Int,
+    var done: Boolean = false
+)
 
 class MainActivity : Activity() {
     private lateinit var tts: TextToSpeech
@@ -25,15 +33,23 @@ class MainActivity : Activity() {
     private val prefs by lazy { getSharedPreferences("game", MODE_PRIVATE) }
     private var questions = listOf<Q>()
     private val scores = IntArray(10)
+    private var currentQuestion: Q? = null
 
     override fun onCreate(state: Bundle?) {
         super.onCreate(state)
         tts = TextToSpeech(this) { if (it == TextToSpeech.SUCCESS) tts.language = Locale("ru", "RU") }
-        roomServer = RoomServer().also { server -> runCatching { server.start(NanoHTTPD.SOCKET_READ_TIMEOUT, false) } }
+        roomServer = RoomServer().also { server ->
+            runCatching { server.start(NanoHTTPD.SOCKET_READ_TIMEOUT, false) }
+        }
         setup("")
     }
 
-    override fun onDestroy() { runCatching { roomServer?.stop() }; tts.shutdown(); super.onDestroy() }
+    override fun onDestroy() {
+        runCatching { roomServer?.stop() }
+        tts.shutdown()
+        super.onDestroy()
+    }
+
     private fun say(s: String) { tts.speak(s, TextToSpeech.QUEUE_FLUSH, null, "q") }
 
     private fun screen() = LinearLayout(this).apply {
@@ -49,6 +65,7 @@ class MainActivity : Activity() {
         Button(context).also { b -> b.text = s; b.textSize = 20f; b.setOnClickListener { click(b) }; addView(b) }
 
     private fun setup(message: String): Unit = screen().run {
+        roomServer?.lobby()
         text("Свой ход", 40f)
         text("Подключение игроков", 26f)
         val roomUrl = roomServer?.localUrl()
@@ -56,13 +73,15 @@ class MainActivity : Activity() {
             text("Отсканируй QR-код телефоном. Все устройства должны быть в одной Wi-Fi сети.", 18f)
             val matrix = QRCodeWriter().encode(roomUrl, BarcodeFormat.QR_CODE, 420, 420)
             val qr = Bitmap.createBitmap(420, 420, Bitmap.Config.RGB_565)
-            for (x in 0 until 420) for (y in 0 until 420) qr.setPixel(x, y, if (matrix[x, y]) Color.BLACK else Color.WHITE)
+            for (x in 0 until 420) for (y in 0 until 420) {
+                qr.setPixel(x, y, if (matrix[x, y]) Color.BLACK else Color.WHITE)
+            }
             addView(ImageView(context).apply { setImageBitmap(qr); adjustViewBounds = true },
                 LinearLayout.LayoutParams(320, 320).apply { gravity = Gravity.CENTER })
             text(roomUrl, 22f)
-            text("Лимит комнаты: 10 игроков. Подключение с телефона через браузер.", 16f)
+            text("До 10 игроков. На телефоне откроется игровая панель.", 16f)
         } else {
-            text("Подключи телевизор к Wi-Fi, чтобы показать QR-код для телефонов.", 18f)
+            text("Не удалось определить IP телевизора. Подключи ТВ к Wi-Fi.", 18f)
         }
         text("API-ключ Anthropic")
         val key = EditText(context).apply {
@@ -71,16 +90,19 @@ class MainActivity : Activity() {
             setText(prefs.getString("key", ""))
         }
         addView(key)
-        button("Начать игру") { b ->
+        button("Создать викторину") { b ->
             b.isEnabled = false
-            b.text = "Придумываю вопросы…"
+            b.text = "Готовлю 20 вопросов…"
             val k = key.text.toString().trim()
             prefs.edit().putString("key", k).apply()
             thread {
                 val result = runCatching { generate(k) }
                 runOnUiThread {
-                    result.onSuccess { questions = it; scores.fill(0); board() }
-                        .onFailure { setup("Ошибка: ${it.message}") }
+                    result.onSuccess {
+                        questions = it
+                        scores.fill(0)
+                        board()
+                    }.onFailure { setup("Ошибка: ${it.message}") }
                 }
             }
         }.requestFocus()
@@ -90,10 +112,13 @@ class MainActivity : Activity() {
     private fun generate(key: String): List<Q> {
         require(key.isNotBlank()) { "Введите API-ключ Anthropic" }
         val past = prefs.getString("past", "")!!
-        val prompt = "Составь викторину на русском: 4 темы по 5 вопросов от простого к сложному. " +
-            "Только достоверные факты. Не повторяй эти ответы: $past. " +
-            "Верни только JSON без пояснений: {\"themes\":[{\"name\":\"\",\"questions\":[{\"q\":\"\",\"a\":\"\"}]}]}"
-        val body = JSONObject().put("model", "claude-sonnet-5-6").put("max_tokens", 8000)
+        val prompt = "Создай викторину на русском языке: ровно 4 темы по 5 вопросов. " +
+            "В каждой теме вопросы от простого к сложному. Факты должны быть достоверными. " +
+            "Для каждого вопроса дай ровно 4 варианта ответа, только один правильный. " +
+            "Поле answerIndex — индекс правильного варианта от 0 до 3, поле a — точный текст правильного ответа. " +
+            "Не повторяй эти ответы: $past. Верни только JSON: " +
+            "{\"themes\":[{\"name\":\"Тема\",\"questions\":[{\"q\":\"Вопрос\",\"a\":\"Ответ\",\"options\":[\"A\",\"B\",\"C\",\"D\"],\"answerIndex\":0}]}]}"
+        val body = JSONObject().put("model", "claude-sonnet-4-5-20250929").put("max_tokens", 8000)
             .put("messages", JSONArray().put(JSONObject().put("role", "user").put("content", prompt)))
         val c = URL("https://api.anthropic.com/v1/messages").openConnection() as HttpURLConnection
         c.requestMethod = "POST"
@@ -110,25 +135,39 @@ class MainActivity : Activity() {
         val blocks = JSONObject(responseText).getJSONArray("content")
         val generated = (0 until blocks.length()).map { blocks.getJSONObject(it) }
             .filter { it.optString("type") == "text" }.joinToString("") { it.getString("text") }
-        val json = generated.substring(generated.indexOf('{'), generated.lastIndexOf('}') + 1)
-        val themes = JSONObject(json).getJSONArray("themes")
+        val start = generated.indexOf('{')
+        val end = generated.lastIndexOf('}')
+        require(start >= 0 && end > start) { "AI вернул ответ не в формате JSON" }
+        val themes = JSONObject(generated.substring(start, end + 1)).getJSONArray("themes")
         val list = mutableListOf<Q>()
         for (i in 0 until themes.length()) {
             val t = themes.getJSONObject(i)
             val qs = t.getJSONArray("questions")
             for (j in 0 until qs.length()) {
-                val q = qs.getJSONObject(j)
-                list.add(Q(t.getString("name"), (j + 1) * 100, q.getString("q"), q.getString("a")))
+                val item = qs.getJSONObject(j)
+                val answer = item.getString("a")
+                val optsJson = item.optJSONArray("options") ?: JSONArray().put(answer)
+                val opts = (0 until optsJson.length()).map { optsJson.getString(it) }.toMutableList()
+                while (opts.size < 4) opts.add("Нет варианта")
+                val answerIndex = item.optInt("answerIndex", opts.indexOf(answer)).coerceIn(0, 3)
+                opts[answerIndex] = answer
+                list.add(Q(t.getString("name"), (j + 1) * 100, item.getString("q"), answer, opts.take(4), answerIndex))
             }
         }
-        require(list.isNotEmpty()) { "AI не вернул вопросы" }
+        require(list.size == 20) { "Ожидалось 20 вопросов, получено ${list.size}" }
         prefs.edit().putString("past", (past + ";" + list.joinToString(";") { it.a }).takeLast(3000)).apply()
         return list
     }
 
     private fun board(): Unit = screen().run {
+        roomServer?.closeQuestion()
         text("Табло игроков", 32f)
-        scores.forEachIndexed { index, score -> text("Игрок ${index + 1}: $score очков", 20f) }
+        val players = roomServer?.playerNames().orEmpty()
+        text("В комнате: ${players.size}/10", 20f)
+        if (players.isEmpty()) text("Игроки подключаются по QR-коду на стартовом экране.", 16f)
+        players.forEachIndexed { index, name ->
+            text("${index + 1}. $name — ${scores[index]} очков", 18f)
+        }
         questions.groupBy { it.theme }.forEach { (theme, list) ->
             text(theme, 24f)
             val row = LinearLayout(context).apply { orientation = LinearLayout.HORIZONTAL }
@@ -146,23 +185,47 @@ class MainActivity : Activity() {
     }
 
     private fun ask(q: Q): Unit = screen().run {
+        currentQuestion = q
         q.done = true
-        text("${q.theme}, ${q.price}", 22f)
+        roomServer?.publishQuestion(q.theme, q.price, q.q, q.options, 60)
+        text("${q.theme}, ${q.price} очков", 22f)
         text(q.q, 30f)
+        text("Ответы игроков поступают с телефонов. Время — 60 секунд.", 18f)
+        val counter = text("Ожидание ответов…", 20f)
+        val timer = android.os.Handler(mainLooper)
+        val started = System.currentTimeMillis()
+        val tick = object : Runnable {
+            override fun run() {
+                if (currentQuestion !== q) return
+                val elapsed = ((System.currentTimeMillis() - started) / 1000).toInt()
+                val remaining = (60 - elapsed).coerceAtLeast(0)
+                val snap = roomServer?.snapshotForHost()
+                counter.text = "Осталось: $remaining сек. · Ответили: ${snap?.first ?: 0}/${snap?.second ?: 0}"
+                if (remaining > 0) timer.postDelayed(this, 1000)
+            }
+        }
+        timer.post(tick)
         val answer = text("", 24f)
-        button("Показать ответ") {
-            answer.text = q.a
+        button("Завершить ответы и показать правильный ответ") {
+            timer.removeCallbacks(tick)
+            roomServer?.revealAnswer(q.answerIndex, q.a)
+            answer.text = "Правильный ответ: ${q.a}"
             say("Правильный ответ: ${q.a}")
+            counter.text = "Ответы игроков:"
+            roomServer?.answersForHost()?.forEach { text(it, 18f) }
+            text("Можно начислить очки игрокам кнопками ниже.", 16f)
         }.requestFocus()
-        text("Начисление очков", 24f)
+        text("Начисление очков ведущим", 24f)
+        val players = roomServer?.playerNames().orEmpty()
         for (p in scores.indices) {
             val row = LinearLayout(context).apply {
                 orientation = LinearLayout.HORIZONTAL
                 gravity = Gravity.CENTER_VERTICAL
             }
             addView(row)
+            val playerName = players.getOrNull(p) ?: "Игрок ${p + 1}"
             val player = TextView(context).apply {
-                text = "Игрок ${p + 1}: ${scores[p]}"
+                text = "$playerName: ${scores[p]}"
                 textSize = 18f
             }
             row.addView(player, LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f))
@@ -172,7 +235,7 @@ class MainActivity : Activity() {
                 text = "+${q.price}"
                 setOnClickListener {
                     scores[p] += q.price
-                    player.text = "Игрок ${p + 1}: ${scores[p]}"
+                    player.text = "$playerName: ${scores[p]}"
                     isEnabled = false
                     minus.isEnabled = false
                 }
@@ -181,7 +244,7 @@ class MainActivity : Activity() {
                 text = "−${q.price}"
                 setOnClickListener {
                     scores[p] -= q.price
-                    player.text = "Игрок ${p + 1}: ${scores[p]}"
+                    player.text = "$playerName: ${scores[p]}"
                     isEnabled = false
                     plus.isEnabled = false
                 }
@@ -189,7 +252,12 @@ class MainActivity : Activity() {
             row.addView(plus)
             row.addView(minus)
         }
-        button("К табло") { tts.stop(); board() }
+        button("К табло") {
+            timer.removeCallbacks(tick)
+            currentQuestion = null
+            tts.stop()
+            board()
+        }
         say(q.q)
     }
 }

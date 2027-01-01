@@ -1,9 +1,21 @@
-plugins { id("com.android.application"); id("org.jetbrains.kotlin.android") }
+plugins {
+    id("com.android.application")
+    id("org.jetbrains.kotlin.android")
+}
 android {
     namespace = "ru.svoyhod"
     compileSdk = 34
-    defaultConfig { applicationId = "ru.svoyhod"; minSdk = 23; targetSdk = 34; versionCode = 2; versionName = "1.1" }
-    compileOptions { sourceCompatibility = JavaVersion.VERSION_17; targetCompatibility = JavaVersion.VERSION_17 }
+    defaultConfig {
+        applicationId = "ru.svoyhod"
+        minSdk = 23
+        targetSdk = 34
+        versionCode = 3
+        versionName = "1.2"
+    }
+    compileOptions {
+        sourceCompatibility = JavaVersion.VERSION_17
+        targetCompatibility = JavaVersion.VERSION_17
+    }
     kotlinOptions { jvmTarget = "17" }
 }
 dependencies {
