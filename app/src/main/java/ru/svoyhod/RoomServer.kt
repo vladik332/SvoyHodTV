@@ -13,6 +13,7 @@ data class RoomPlayer(
     val avatar: String,
     var answer: Int? = null,
     var answeredAt: Long? = null,
+    var eventValue: Int? = null,
     var lastSeen: Long = System.currentTimeMillis()
 )
 
@@ -44,7 +45,7 @@ class RoomServer : NanoHTTPD(8080) {
                 .put("price", price)
                 .put("text", text)
                 .put("options", JSONArray(options))
-            players.forEach { it.answer = null; it.answeredAt = null }
+            players.forEach { it.answer = null; it.answeredAt = null; it.eventValue = null }
             deadline = System.currentTimeMillis() + durationSeconds * 1000L
             lastResult = null
             phase = "QUESTION"
@@ -81,6 +82,10 @@ class RoomServer : NanoHTTPD(8080) {
 
     fun snapshotForHost(): Pair<Int, Int> = synchronized(lock) {
         players.count { it.answer != null } to players.size
+    }
+
+    fun eventActionsForHost(): List<String> = synchronized(lock) {
+        players.mapNotNull { p -> p.eventValue?.let { "${p.avatar} ${p.name}: ${it}" } }
     }
 
     fun answersForHost(): List<String> = synchronized(lock) {
@@ -137,6 +142,22 @@ class RoomServer : NanoHTTPD(8080) {
                 json(200, JSONObject().put("ok", true))
             }
         } catch (_: Exception) { json(400, JSONObject().put("error", "Некорректный запрос")) }
+        if (path == "/api/event-action" && session.method == Method.POST) return try {
+            val data = readBody(session)
+            val id = data.optString("id")
+            val value = data.optInt("value", -1)
+            synchronized(lock) {
+                if (phase != "QUESTION" || eventTitle !in listOf("АУКЦИОН", "СТАВКА")) {
+                    return json(409, JSONObject().put("error", "Сейчас нельзя отправить ставку"))
+                }
+                if (value !in 0..1000000) return json(400, JSONObject().put("error", "Укажи корректное число"))
+                val player = players.firstOrNull { it.id == id } ?: return json(404, JSONObject().put("error", "Игрок не найден"))
+                if (player.eventValue != null) return json(409, JSONObject().put("error", "Ставка уже принята"))
+                player.eventValue = value
+                player.lastSeen = System.currentTimeMillis()
+                json(200, JSONObject().put("ok", true))
+            }
+        } catch (_: Exception) { json(400, JSONObject().put("error", "Некорректный запрос")) }
         if (path == "/api/state" && session.method == Method.GET) return json(200, snapshot(session.parameters["id"]?.firstOrNull()))
         return response(Response.Status.NOT_FOUND, "text/plain", "Not found")
     }
@@ -148,7 +169,7 @@ class RoomServer : NanoHTTPD(8080) {
         val people = JSONArray()
         players.forEachIndexed { index, p ->
             val item = JSONObject().put("number", index + 1).put("id", p.id)
-                .put("name", p.name).put("avatar", p.avatar).put("answered", p.answer != null)
+                .put("name", p.name).put("avatar", p.avatar).put("answered", p.answer != null).put("eventSubmitted", p.eventValue != null)
             if (phase == "REVEAL" && p.answer != null) item.put("answer", p.answer)
             people.put(item)
         }
@@ -198,10 +219,11 @@ $('#joinBtn').onclick=async()=>{let name=$('#name').value.trim();if(!name){$('#s
 function render(d){let me=d.players.find(p=>p.id===playerId);if(!me){localStorage.removeItem('svoyhodPlayer');playerId='';sent=false;lastPhase='';$('#join').classList.remove('hidden');$('#game').classList.add('hidden');$('#subtitle').textContent='Сессия истекла. Войди в комнату заново.';return}
 $('#players').innerHTML='В комнате: '+d.players.map(p=>p.avatar+' '+esc(p.name)+(p.answered?' ✓':'')).join(' · ');
 if(d.phase==='QUESTION'&&d.question){let q=d.question;$('#status').innerHTML=(d.eventTitle?'<div class="muted"><b>'+esc(d.eventTitle)+'</b><br>'+esc(d.eventDescription||'')+'</div>':'')+'<div class="timer">'+d.remainingSeconds+' сек.</div><div class="muted">'+d.answeredCount+'/'+d.players.length+' ответили</div>';$('#question').innerHTML='<h2>'+esc(q.theme)+' · '+q.price+' очков</h2><h2>'+esc(q.text)+'</h2>';
-if(lastPhase!=='QUESTION')sent=false;$('#choices').innerHTML='';if(me.answered){$('#feedback').textContent='Ответ принят. Ждём остальных игроков.'}else{q.options.forEach((v,i)=>{let b=document.createElement('button');b.className='choice';b.textContent=(i+1)+'. '+v;b.onclick=()=>answer(i);$('#choices').append(b)});$('#feedback').textContent='Выбери один вариант ответа.'}
+if(lastPhase!=='QUESTION')sent=false;$('#choices').innerHTML='';if((d.eventTitle==='АУКЦИОН'||d.eventTitle==='СТАВКА')&&!me.eventSubmitted){let wrap=document.createElement('div');let field=document.createElement('input');field.type='number';field.min='0';field.max='1000000';field.placeholder=d.eventTitle==='АУКЦИОН'?'Твоя ставка в торгах':'Размер ставки';let send=document.createElement('button');send.className='choice';send.textContent='Отправить';send.onclick=()=>eventAction(Number(field.value));wrap.append(field,send);$('#choices').append(wrap);$('#feedback').textContent='Отправь число ведущему.'}else if(d.eventTitle==='АУКЦИОН'||d.eventTitle==='СТАВКА'){$('#feedback').textContent='Ставка принята. Ждём решения ведущего.'}else if(me.answered){$('#feedback').textContent='Ответ принят. Ждём остальных игроков.'}else{q.options.forEach((v,i)=>{let b=document.createElement('button');b.className='choice';b.textContent=(i+1)+'. '+v;b.onclick=()=>answer(i);$('#choices').append(b)});$('#feedback').textContent='Выбери один вариант ответа.'}
 }else if(d.phase==='REVEAL'&&d.question){$('#status').textContent='Ответ раскрыт';$('#question').innerHTML='<h2>'+esc(d.question.text)+'</h2><h2 class="good">Правильный ответ: '+esc(d.question.correctText)+'</h2>';$('#choices').innerHTML='';$('#feedback').textContent=me.answer===d.question.correctIndex?'Твой ответ верный!':'Раунд завершён.'}
 else{$('#status').textContent=d.phase==='LOBBY'?'Ожидаем ведущего.':'Ожидание следующего вопроса';$('#question').textContent='';$('#choices').innerHTML='';$('#feedback').textContent='Оставь страницу открытой.'}
 lastPhase=d.phase}
+async function eventAction(value){if(!Number.isInteger(value)||value<0){$('#feedback').textContent='Введи неотрицательное число';return}try{let r=await fetch('/api/event-action',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({id:playerId,value})});let d=await r.json();if(!r.ok)throw Error(d.error);$('#choices').innerHTML='';$('#feedback').textContent='Ставка принята!'}catch(e){$('#feedback').textContent=e.message}}
 async function answer(choice){if(sent)return;sent=true;try{let r=await fetch('/api/answer',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({id:playerId,choice})});let d=await r.json();if(!r.ok)throw Error(d.error);$('#feedback').textContent='Ответ принят!';$('#choices').innerHTML=''}catch(e){sent=false;$('#feedback').textContent=e.message}}
 $('#leaveBtn').onclick=async()=>{try{await fetch('/api/leave',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({id:playerId})})}catch(e){}localStorage.removeItem('svoyhodPlayer');playerId='';$('#join').classList.remove('hidden');$('#game').classList.add('hidden');$('#subtitle').textContent='Ты вышел из комнаты'};
 function esc(s){return String(s).replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]))}
