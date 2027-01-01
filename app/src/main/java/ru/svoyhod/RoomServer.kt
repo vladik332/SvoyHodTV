@@ -23,6 +23,8 @@ class RoomServer : NanoHTTPD(8080) {
     private var question: JSONObject? = null
     private var deadline = 0L
     private var lastResult: JSONObject? = null
+    private var eventTitle: String? = null
+    private var eventDescription: String? = null
 
     fun localUrl(): String? = try {
         NetworkInterface.getNetworkInterfaces().toList()
@@ -33,8 +35,10 @@ class RoomServer : NanoHTTPD(8080) {
             ?.let { "http://${it.hostAddress}:8080" }
     } catch (_: Exception) { null }
 
-    fun publishQuestion(theme: String, price: Int, text: String, options: List<String>, durationSeconds: Int = 60) {
+    fun publishQuestion(theme: String, price: Int, text: String, options: List<String>, durationSeconds: Int = 60, eventTitle: String? = null, eventDescription: String? = null) {
         synchronized(lock) {
+            this.eventTitle = eventTitle
+            this.eventDescription = eventDescription
             question = JSONObject()
                 .put("theme", theme)
                 .put("price", price)
@@ -56,11 +60,11 @@ class RoomServer : NanoHTTPD(8080) {
     }
 
     fun closeQuestion() {
-        synchronized(lock) { phase = "BOARD"; question = null; lastResult = null; deadline = 0L }
+        synchronized(lock) { phase = "BOARD"; question = null; lastResult = null; eventTitle = null; eventDescription = null; deadline = 0L }
     }
 
     fun lobby() {
-        synchronized(lock) { phase = "LOBBY"; question = null; lastResult = null; deadline = 0L }
+        synchronized(lock) { phase = "LOBBY"; question = null; lastResult = null; eventTitle = null; eventDescription = null; deadline = 0L }
     }
 
     fun playerNames(): List<String> = synchronized(lock) {
@@ -153,6 +157,7 @@ class RoomServer : NanoHTTPD(8080) {
             if (phase != "REVEAL") { remove("correctIndex"); remove("correctText") }
         } }
         JSONObject().put("phase", phase).put("players", people).put("limit", 10)
+            .put("eventTitle", eventTitle ?: JSONObject.NULL).put("eventDescription", eventDescription ?: JSONObject.NULL)
             .put("question", q).put("remainingSeconds", remaining)
             .put("answeredCount", players.count { it.answer != null })
     }
@@ -192,7 +197,7 @@ const choices=['😀','😎','🦊','🐼','🐸','🐱','🐯','🐵','🦄','�
 $('#joinBtn').onclick=async()=>{let name=$('#name').value.trim();if(!name){$('#subtitle').textContent='Введи имя';return}try{let r=await fetch('/api/join',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({name,avatar})});let d=await r.json();if(!r.ok)throw Error(d.error);playerId=d.id;localStorage.svoyhodPlayer=playerId;$('#join').classList.add('hidden');$('#game').classList.remove('hidden');poll()}catch(e){$('#subtitle').textContent=e.message}};
 function render(d){let me=d.players.find(p=>p.id===playerId);if(!me){localStorage.removeItem('svoyhodPlayer');playerId='';sent=false;lastPhase='';$('#join').classList.remove('hidden');$('#game').classList.add('hidden');$('#subtitle').textContent='Сессия истекла. Войди в комнату заново.';return}
 $('#players').innerHTML='В комнате: '+d.players.map(p=>p.avatar+' '+esc(p.name)+(p.answered?' ✓':'')).join(' · ');
-if(d.phase==='QUESTION'&&d.question){let q=d.question;$('#status').innerHTML='<div class="timer">'+d.remainingSeconds+' сек.</div><div class="muted">'+d.answeredCount+'/'+d.players.length+' ответили</div>';$('#question').innerHTML='<h2>'+esc(q.theme)+' · '+q.price+' очков</h2><h2>'+esc(q.text)+'</h2>';
+if(d.phase==='QUESTION'&&d.question){let q=d.question;$('#status').innerHTML=(d.eventTitle?'<div class="muted"><b>'+esc(d.eventTitle)+'</b><br>'+esc(d.eventDescription||'')+'</div>':'')+'<div class="timer">'+d.remainingSeconds+' сек.</div><div class="muted">'+d.answeredCount+'/'+d.players.length+' ответили</div>';$('#question').innerHTML='<h2>'+esc(q.theme)+' · '+q.price+' очков</h2><h2>'+esc(q.text)+'</h2>';
 if(lastPhase!=='QUESTION')sent=false;$('#choices').innerHTML='';if(me.answered){$('#feedback').textContent='Ответ принят. Ждём остальных игроков.'}else{q.options.forEach((v,i)=>{let b=document.createElement('button');b.className='choice';b.textContent=(i+1)+'. '+v;b.onclick=()=>answer(i);$('#choices').append(b)});$('#feedback').textContent='Выбери один вариант ответа.'}
 }else if(d.phase==='REVEAL'&&d.question){$('#status').textContent='Ответ раскрыт';$('#question').innerHTML='<h2>'+esc(d.question.text)+'</h2><h2 class="good">Правильный ответ: '+esc(d.question.correctText)+'</h2>';$('#choices').innerHTML='';$('#feedback').textContent=me.answer===d.question.correctIndex?'Твой ответ верный!':'Раунд завершён.'}
 else{$('#status').textContent=d.phase==='LOBBY'?'Ожидаем ведущего.':'Ожидание следующего вопроса';$('#question').textContent='';$('#choices').innerHTML='';$('#feedback').textContent='Оставь страницу открытой.'}
