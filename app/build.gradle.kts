@@ -1,12 +1,9 @@
-plugins { id("com.android.application"); id("org.jetbrains.kotlin.android") }
-android {
-    namespace = "ru.svoyhod"
-    compileSdk = 34
-    defaultConfig { applicationId = "ru.svoyhod"; minSdk = 23; targetSdk = 34; versionCode = 2; versionName = "1.1" }
-    compileOptions { sourceCompatibility = JavaVersion.VERSION_17; targetCompatibility = JavaVersion.VERSION_17 }
-    kotlinOptions { jvmTarget = "17" }
-}
-dependencies {
-    implementation("org.nanohttpd:nanohttpd:2.3.1")
-    implementation("com.google.zxing:core:3.5.3")
-}
+# Свой ход — Android TV
+
+Текущая версия исходного проекта: игровое табло на 10 участников.
+
+## Сборка APK
+GitHub Actions автоматически собирает debug APK после push. Откройте вкладку **Actions**, выберите workflow **APK** и дождитесь завершения. APK находится в артефакте `svoy-hod-tv`.
+
+## Важно
+Это базовая версия приложения с локальным управлением на телевизоре и генерацией вопросов через Anthropic API. Телефонные клиенты, QR-подключение, командные режимы и полноценная игровая логика ещё не реализованы.
