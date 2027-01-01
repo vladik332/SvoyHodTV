@@ -396,7 +396,7 @@ class MainActivity : Activity() {
                 SecretEvent.AUCTION -> submittedValue ?: q.price
                 else -> q.price * eventMultiplier
             }
-            val eligibleByAuction = secretEvent != SecretEvent.AUCTION || submittedValue == auctionWinner
+            val eligibleByAuction = secretEvent != SecretEvent.AUCTION || (submittedValue != null && submittedValue == auctionWinner)
             plus = Button(context).apply {
                 text = "+$eventAmount"
                 isEnabled = false
