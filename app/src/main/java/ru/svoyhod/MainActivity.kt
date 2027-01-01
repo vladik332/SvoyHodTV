@@ -255,29 +255,40 @@ class MainActivity : Activity() {
         text("Ответы игроков поступают с телефонов. Время — 60 секунд.", 18f)
         val counter = text("Ожидание ответов…", 20f)
         val timer = android.os.Handler(mainLooper)
+        val answer = text("", 24f)
+        val scoringButtons = mutableListOf<Button>()
+        var revealed = false
         val started = System.currentTimeMillis()
         val tick = object : Runnable {
             override fun run() {
-                if (currentQuestion !== q) return
+                if (currentQuestion !== q || revealed) return
                 val elapsed = ((System.currentTimeMillis() - started) / 1000).toInt()
                 val remaining = (60 - elapsed).coerceAtLeast(0)
                 val snap = roomServer?.snapshotForHost()
                 counter.text = "Осталось: $remaining сек. · Ответили: ${snap?.first ?: 0}/${snap?.second ?: 0}"
-                if (remaining > 0) timer.postDelayed(this, 1000)
+                if (remaining == 0 || ((snap?.second ?: 0) > 0 && snap?.first == snap?.second)) {
+                    revealAnswers()
+                } else {
+                    timer.postDelayed(this, 1000)
+                }
+            }
+        }
+        val revealAnswers = {
+            if (!revealed) {
+                revealed = true
+                timer.removeCallbacks(tick)
+                roomServer?.revealAnswer(q.answerIndex, q.a)
+                scoringButtons.forEach { it.isEnabled = true }
+                answer.text = "Правильный ответ: ${q.a}"
+                say("Правильный ответ: ${q.a}")
+                counter.text = "Ответы игроков:"
+                roomServer?.answersForHost()?.forEach { text(it, 18f) }
+                text("Можно начислить очки игрокам кнопками ниже.", 16f)
             }
         }
         timer.post(tick)
-        val answer = text("", 24f)
-        val scoringButtons = mutableListOf<Button>()
         button("Завершить ответы и показать правильный ответ") {
-            timer.removeCallbacks(tick)
-            roomServer?.revealAnswer(q.answerIndex, q.a)
-            scoringButtons.forEach { it.isEnabled = true }
-            answer.text = "Правильный ответ: ${q.a}"
-            say("Правильный ответ: ${q.a}")
-            counter.text = "Ответы игроков:"
-            roomServer?.answersForHost()?.forEach { text(it, 18f) }
-            text("Можно начислить очки игрокам кнопками ниже.", 16f)
+            revealAnswers()
         }.requestFocus()
         text("Начисление очков ведущим", 24f)
         val players = roomServer?.playerInfo().orEmpty()
