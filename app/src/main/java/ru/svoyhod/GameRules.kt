@@ -111,3 +111,46 @@ object GameRules {
 }
 
 enum class SurpriseEffect { GIFT, TRAP, SHIELD }
+
+
+/** State for the final: themes are eliminated in order until one remains. */
+data class FinalRoundState(
+    val availableThemes: MutableList<String>,
+    val participants: List<String>,
+    val wagers: MutableMap<String, Int> = linkedMapOf(),
+    val answers: MutableMap<String, Boolean> = linkedMapOf()
+) {
+    val selectedTheme: String? get() = availableThemes.singleOrNull()
+    fun eliminateTheme(index: Int) {
+        check(availableThemes.size > 1) { "Тема финала уже определена" }
+        require(index in availableThemes.indices) { "Неверный номер темы" }
+        availableThemes.removeAt(index)
+    }
+    fun setWager(player: PlayerStanding, wager: Int) {
+        require(player.id in participants) { "Игрок не участвует в финале" }
+        GameRules.validateFinalWager(player, wager)
+        wagers[player.id] = wager
+    }
+    fun submitAnswer(playerId: String, correct: Boolean) {
+        require(selectedTheme != null) { "Сначала выберите тему финала" }
+        require(playerId in participants) { "Игрок не участвует в финале" }
+        require(playerId in wagers) { "Сначала зафиксируйте ставку" }
+        check(playerId !in answers) { "Ответ уже зафиксирован" }
+        answers[playerId] = correct
+    }
+    fun resolve(players: Map<String, PlayerStanding>) {
+        require(selectedTheme != null) { "Тема финала не выбрана" }
+        require(answers.keys.containsAll(participants)) { "Не все ответы зафиксированы" }
+        participants.forEach { id ->
+            val player = players[id] ?: return@forEach
+            val wager = wagers[id] ?: 0
+            player.score += if (answers[id] == true) wager else -wager
+        }
+    }
+}
+
+/** Four quick questions after rounds one and two. */
+fun interludeBonus(baseBonus: Int = 200): Int {
+    require(baseBonus > 0)
+    return baseBonus
+}
