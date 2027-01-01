@@ -210,11 +210,12 @@ class MainActivity : Activity() {
     private fun board(): Unit = screen().run {
         roomServer?.closeQuestion()
         text("Табло игроков", 32f)
-        val players = roomServer?.playerNames().orEmpty()
+        val players = roomServer?.playerInfo().orEmpty()
         text("В комнате: ${players.size}/10", 20f)
         if (players.isEmpty()) text("Игроки подключаются по QR-коду на стартовом экране.", 16f)
-        players.forEachIndexed { index, name ->
-            text("${index + 1}. $name — ${scores[name] ?: 0} очков", 18f)
+        players.forEachIndexed { index, player ->
+            val (playerId, name) = player
+            text("${index + 1}. $name — ${scores[playerId] ?: 0} очков", 18f)
         }
         questions.groupBy { it.theme }.forEach { (theme, list) ->
             text(theme, 24f)
@@ -266,15 +267,15 @@ class MainActivity : Activity() {
             text("Можно начислить очки игрокам кнопками ниже.", 16f)
         }.requestFocus()
         text("Начисление очков ведущим", 24f)
-        val players = roomServer?.playerNames().orEmpty()
-        players.forEach { playerName ->
+        val players = roomServer?.playerInfo().orEmpty()
+        players.forEach { (playerId, playerName) ->
             val row = LinearLayout(context).apply {
                 orientation = LinearLayout.HORIZONTAL
                 gravity = Gravity.CENTER_VERTICAL
             }
             addView(row)
             val player = TextView(context).apply {
-                text = "$playerName: ${scores[playerName] ?: 0}"
+                text = "$playerName: ${scores[playerId] ?: 0}"
                 textSize = 18f
             }
             row.addView(player, LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f))
@@ -284,8 +285,8 @@ class MainActivity : Activity() {
                 text = "+${q.price}"
                 isEnabled = false
                 setOnClickListener {
-                    scores[playerName] = (scores[playerName] ?: 0) + q.price
-                    player.text = "$playerName: ${scores[playerName]}"
+                    scores[playerId] = (scores[playerId] ?: 0) + q.price
+                    player.text = "$playerName: ${scores[playerId]}"
                     isEnabled = false
                     minus.isEnabled = false
                 }
@@ -294,8 +295,8 @@ class MainActivity : Activity() {
                 text = "−${q.price}"
                 isEnabled = false
                 setOnClickListener {
-                    scores[playerName] = (scores[playerName] ?: 0) - q.price
-                    player.text = "$playerName: ${scores[playerName]}"
+                    scores[playerId] = (scores[playerId] ?: 0) - q.price
+                    player.text = "$playerName: ${scores[playerId]}"
                     isEnabled = false
                     plus.isEnabled = false
                 }
