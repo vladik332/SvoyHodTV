@@ -335,6 +335,7 @@ class MainActivity : Activity() {
         val timer = android.os.Handler(mainLooper)
         val answer = text("", 24f)
         val scoringButtons = mutableListOf<Button>()
+        val restrictedScoringButtons = mutableListOf<Button>()
         val eventMultiplier = if (secretEvent == SecretEvent.NO_RISK) 2 else 1
         var revealed = false
         var revealAnswers: (() -> Unit)? = null
@@ -360,6 +361,7 @@ class MainActivity : Activity() {
                 timer.removeCallbacks(tick)
                 roomServer?.revealAnswer(q.answerIndex, q.a)
                 scoringButtons.forEach { it.isEnabled = true }
+                restrictedScoringButtons.forEach { it.isEnabled = false }
                 answer.text = "Правильный ответ: ${q.a}"
                 say("Правильный ответ: ${q.a}")
                 counter.text = "Ответы игроков:"
@@ -398,7 +400,6 @@ class MainActivity : Activity() {
             plus = Button(context).apply {
                 text = "+$eventAmount"
                 isEnabled = false
-                isEnabled = eligibleByAuction
                 setOnClickListener {
                     scores[playerId] = (scores[playerId] ?: 0) + eventAmount
                     player.text = "$playerName: ${scores[playerId]}"
@@ -419,6 +420,7 @@ class MainActivity : Activity() {
             }
             scoringButtons.add(plus)
             scoringButtons.add(minus)
+            if (!eligibleByAuction) { restrictedScoringButtons.add(plus); restrictedScoringButtons.add(minus) }
             row.addView(plus)
             row.addView(minus)
         }
