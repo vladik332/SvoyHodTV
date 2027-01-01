@@ -211,7 +211,9 @@ class MainActivity : Activity() {
             roomServer?.revealAnswer(q.answerIndex, q.a)
             answer.text = "Правильный ответ: ${q.a}"
             say("Правильный ответ: ${q.a}")
-            counter.text = "Ответы приняты. Можно начислить очки игрокам."
+            counter.text = "Ответы игроков:"
+            roomServer?.answersForHost()?.forEach { text(it, 18f) }
+            text("Можно начислить очки игрокам кнопками ниже.", 16f)
         }.requestFocus()
         text("Начисление очков ведущим", 24f)
         val players = roomServer?.playerNames().orEmpty()
