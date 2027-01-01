@@ -196,7 +196,7 @@ class MainActivity : Activity() {
         val started = System.currentTimeMillis()
         val tick = object : Runnable {
             override fun run() {
-                if (currentQuestion !== q || q.done.not()) return
+                if (currentQuestion !== q) return
                 val elapsed = ((System.currentTimeMillis() - started) / 1000).toInt()
                 val remaining = (60 - elapsed).coerceAtLeast(0)
                 val snap = roomServer?.snapshotForHost()
