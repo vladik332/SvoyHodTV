@@ -120,18 +120,24 @@ data class FinalRoundState(
     val wagers: MutableMap<String, Int> = linkedMapOf(),
     val answers: MutableMap<String, Boolean> = linkedMapOf()
 ) {
+    var resolved: Boolean = false
+        private set
     val selectedTheme: String? get() = availableThemes.singleOrNull()
     fun eliminateTheme(index: Int) {
+        check(!resolved) { "Финал уже завершён" }
+        check(wagers.isEmpty()) { "После начала ставок менять тему нельзя" }
         check(availableThemes.size > 1) { "Тема финала уже определена" }
         require(index in availableThemes.indices) { "Неверный номер темы" }
         availableThemes.removeAt(index)
     }
     fun setWager(player: PlayerStanding, wager: Int) {
+        check(!resolved) { "Финал уже завершён" }
         require(player.id in participants) { "Игрок не участвует в финале" }
         GameRules.validateFinalWager(player, wager)
         wagers[player.id] = wager
     }
     fun submitAnswer(playerId: String, correct: Boolean) {
+        check(!resolved) { "Финал уже завершён" }
         require(selectedTheme != null) { "Сначала выберите тему финала" }
         require(playerId in participants) { "Игрок не участвует в финале" }
         require(playerId in wagers) { "Сначала зафиксируйте ставку" }
@@ -139,13 +145,17 @@ data class FinalRoundState(
         answers[playerId] = correct
     }
     fun resolve(players: Map<String, PlayerStanding>) {
+        check(!resolved) { "Результаты финала уже начислены" }
         require(selectedTheme != null) { "Тема финала не выбрана" }
+        require(wagers.keys.containsAll(participants)) { "Не все ставки зафиксированы" }
         require(answers.keys.containsAll(participants)) { "Не все ответы зафиксированы" }
+        require(participants.all { players.containsKey(it) }) { "Не найден участник финала" }
         participants.forEach { id ->
-            val player = players[id] ?: return@forEach
-            val wager = wagers[id] ?: 0
+            val player = players.getValue(id)
+            val wager = wagers.getValue(id)
             player.score += if (answers[id] == true) wager else -wager
         }
+        resolved = true
     }
 }
 
