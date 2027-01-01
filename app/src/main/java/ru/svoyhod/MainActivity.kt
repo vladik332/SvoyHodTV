@@ -265,6 +265,36 @@ class MainActivity : Activity() {
         }
     }
 
+    private fun showInterlude(): Unit = screen().run {
+        text("РАУНД $currentRound ЗАВЕРШЁН", 34f)
+        text("Таблица перед следующим раундом", 22f)
+        roomServer?.playerInfo().orEmpty().forEach { (id, name) ->
+            text("$name — ${scores[id] ?: 0} очков", 20f)
+        }
+        button("Начать раунд ${currentRound + 1}") {
+            matchController?.finishInterlude()
+            currentRound = matchController?.roundNumber ?: (currentRound + 1)
+            board()
+        }.requestFocus()
+    }
+
+    private fun showMatchFinal(): Unit = screen().run {
+        matchController?.beginFinal()
+        text("ТРИ РАУНДА ЗАВЕРШЕНЫ", 34f)
+        text("Промежуточный итог партии", 24f)
+        roomServer?.playerInfo().orEmpty()
+            .sortedByDescending { scores[it.first] ?: 0 }
+            .forEachIndexed { index, player ->
+                text("${index + 1}. ${player.second} — ${scores[player.first] ?: 0} очков", 22f)
+            }
+        text("Переход к финальному вопросу и ставкам будет следующим этапом разработки. Текущая версия завершает здесь основную часть партии.", 18f)
+        button("Новая игра") {
+            matchController = null
+            currentRound = 1
+            setup("")
+        }.requestFocus()
+    }
+
     private fun ask(q: Q, themeIndex: Int, questionIndex: Int): Unit = screen().run {
         currentQuestion = q
         if (matchController != null) {
@@ -360,7 +390,11 @@ class MainActivity : Activity() {
             tts.stop()
             if (matchController != null) {
                 matchController?.finishQuestion()
-                if (matchController?.phase == MatchPhase.INTERLUDE) showInterlude() else board()
+                when (matchController?.phase) {
+                    MatchPhase.INTERLUDE -> showInterlude()
+                    MatchPhase.FINAL -> showMatchFinal()
+                    else -> board()
+                }
             } else board()
         }
         say(q.q)
