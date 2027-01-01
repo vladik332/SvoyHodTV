@@ -254,6 +254,7 @@ class MainActivity : Activity() {
         }
         timer.post(tick)
         val answer = text("", 24f)
+        val scoringButtons = mutableListOf<Button>()
         button("Завершить ответы и показать правильный ответ") {
             timer.removeCallbacks(tick)
             roomServer?.revealAnswer(q.answerIndex, q.a)
@@ -265,7 +266,6 @@ class MainActivity : Activity() {
             text("Можно начислить очки игрокам кнопками ниже.", 16f)
         }.requestFocus()
         text("Начисление очков ведущим", 24f)
-        val scoringButtons = mutableListOf<Button>()
         val players = roomServer?.playerNames().orEmpty()
         players.forEach { playerName ->
             val row = LinearLayout(context).apply {
