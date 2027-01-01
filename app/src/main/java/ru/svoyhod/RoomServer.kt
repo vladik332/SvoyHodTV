@@ -91,6 +91,8 @@ class RoomServer : NanoHTTPD(8080) {
             val avatar = data.optString("avatar", "🙂").take(8)
             if (name.isBlank()) return json(400, JSONObject().put("error", "Введите имя"))
             synchronized(lock) {
+                val now = System.currentTimeMillis()
+                players.removeAll { now - it.lastSeen > 30000L }
                 if (players.size >= 10) return json(409, JSONObject().put("error", "Комната заполнена"))
                 if (phase != "LOBBY" && phase != "BOARD") return json(409, JSONObject().put("error", "Игра уже идёт"))
                 if (players.any { it.name.equals(name, true) }) return json(409, JSONObject().put("error", "Это имя уже занято"))
