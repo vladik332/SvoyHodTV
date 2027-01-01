@@ -133,7 +133,7 @@ class RoomServer : NanoHTTPD(8080) {
         }
         val remaining = if (phase == "QUESTION") ((deadline - System.currentTimeMillis()).coerceAtLeast(0L) / 1000L).toInt() else 0
         val q = question?.let { JSONObject(it.toString()).apply {
-            if (phase != "REVEAL") remove("correctIndex").remove("correctText")
+            if (phase != "REVEAL") { remove("correctIndex"); remove("correctText") }
         } }
         JSONObject().put("phase", phase).put("players", people).put("limit", 10)
             .put("question", q).put("remainingSeconds", remaining)
