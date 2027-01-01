@@ -265,6 +265,16 @@ class MainActivity : Activity() {
         }
     }
 
+    private fun secretEventInfo(event: SecretEvent, price: Int): Pair<String, String> = when (event) {
+        SecretEvent.CAT_IN_BAG -> "КОТ В МЕШКЕ" to "Необычный вопрос-сюрприз. Правильный ответ оценивается по цене клетки; ведущий объявляет условие."
+        SecretEvent.AUCTION -> "АУКЦИОН" to "Игроки торгуются за право ответа. В этой версии ведущий проводит торги устно; победитель отвечает первым."
+        SecretEvent.NO_RISK -> "ВОПРОС БЕЗ РИСКА" to "За правильный ответ начисляется двойная стоимость ($\{price * 2}); за ошибку очки не снимаются."
+        SecretEvent.WAGER -> "СТАВКА" to "Перед ответом игрок объявляет ведущему размер ставки. Ведущий фиксирует её вручную; выигрыш или проигрыш равен ставке."
+        SecretEvent.ALL_ANSWER -> "ВСЕ ОТВЕЧАЮТ" to "На этот вопрос отвечают все подключённые игроки одновременно."
+        SecretEvent.CLOSEST_NUMBER -> "СКОЛЬКО СТОИТ?" to "Побеждает ответ, ближайший к загаданному числу. В текущем формате вопроса используйте устное числовое предположение."
+        SecretEvent.SURPRISE -> "СЮРПРИЗ" to "После ответа ведущий объявляет случайный бонус или испытание. Эффект применяется ведущим."
+    }
+
     private fun finishCurrentRound() {
         if (matchController?.phase == MatchPhase.INTERLUDE) showInterlude() else board()
     }
@@ -301,12 +311,22 @@ class MainActivity : Activity() {
 
     private fun ask(q: Q, themeIndex: Int, questionIndex: Int): Unit = screen().run {
         currentQuestion = q
+        var secretEvent: SecretEvent? = null
         if (matchController != null) {
-            runCatching { matchController?.select(themeIndex, questionIndex) }
-                .onFailure { currentQuestion = null; board(); return@run }
+            runCatching {
+                matchController?.select(themeIndex, questionIndex)
+                secretEvent = matchController?.revealCurrentEvent()
+                if (secretEvent != null) matchController?.markEventPhase()
+            }.onFailure { currentQuestion = null; board(); return@run }
         }
         q.done = true
-        roomServer?.publishQuestion(q.theme, q.price, q.q, q.options, 60)
+        val eventInfo = secretEvent?.let { secretEventInfo(it, q.price) }
+        roomServer?.publishQuestion(q.theme, q.price, q.q, q.options, 60, eventInfo?.first, eventInfo?.second)
+        if (eventInfo != null) {
+            text("СЕКРЕТНАЯ КЛЕТКА", 26f)
+            text(eventInfo.first, 30f)
+            text(eventInfo.second, 20f)
+        }
         text("${q.theme}, ${q.price} очков", 22f)
         text(q.q, 30f)
         text("Ответы игроков поступают с телефонов. Время — 60 секунд.", 18f)
@@ -314,6 +334,7 @@ class MainActivity : Activity() {
         val timer = android.os.Handler(mainLooper)
         val answer = text("", 24f)
         val scoringButtons = mutableListOf<Button>()
+        val eventMultiplier = if (secretEvent == SecretEvent.NO_RISK) 2 else 1
         var revealed = false
         var revealAnswers: (() -> Unit)? = null
         val started = System.currentTimeMillis()
@@ -367,7 +388,7 @@ class MainActivity : Activity() {
                 text = "+${q.price}"
                 isEnabled = false
                 setOnClickListener {
-                    scores[playerId] = (scores[playerId] ?: 0) + q.price
+                    scores[playerId] = (scores[playerId] ?: 0) + q.price * eventMultiplier
                     player.text = "$playerName: ${scores[playerId]}"
                     isEnabled = false
                     minus.isEnabled = false
@@ -377,7 +398,7 @@ class MainActivity : Activity() {
                 text = "−${q.price}"
                 isEnabled = false
                 setOnClickListener {
-                    scores[playerId] = (scores[playerId] ?: 0) - q.price
+                    if (secretEvent != SecretEvent.NO_RISK) scores[playerId] = (scores[playerId] ?: 0) - q.price
                     player.text = "$playerName: ${scores[playerId]}"
                     isEnabled = false
                     plus.isEnabled = false
