@@ -66,6 +66,6 @@ class RoomServerFinalTest {
         server.eliminateFinalTheme(0)
         server.setFinalQuestion("Наука", "Вопрос", listOf("А", "Б"))
         val (wagerCode, _) = post("/api/final-wager", JSONObject().put("id", id).put("value", 0))
-        assertEquals(400, wagerCode)
+        assertEquals(403, wagerCode)
     }
 }
