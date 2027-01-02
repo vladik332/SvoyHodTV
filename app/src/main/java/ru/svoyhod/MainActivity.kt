@@ -48,7 +48,16 @@ class MainActivity : Activity() {
 
     override fun onCreate(state: Bundle?) {
         super.onCreate(state)
-        tts = TextToSpeech(this) { if (it == TextToSpeech.SUCCESS) tts.language = Locale("ru", "RU") }
+        tts = TextToSpeech(this) {
+            if (it == TextToSpeech.SUCCESS) {
+                tts.language = Locale("ru", "RU")
+                val voices = russianVoices()
+                val saved = prefs.getString("voice", null)
+                (voices.firstOrNull { v -> v.name == saved }
+                    ?: voices.firstOrNull { v -> v.name.contains("-rud-") || v.name.contains("-ruf-") })
+                    ?.let { v -> tts.voice = v }
+            }
+        }
         roomServer = RoomServer().also { server ->
             roomServerStarted = runCatching {
                 server.start(NanoHTTPD.SOCKET_READ_TIMEOUT, false)
@@ -62,6 +71,19 @@ class MainActivity : Activity() {
         runCatching { roomServer?.stop() }
         tts.shutdown()
         super.onDestroy()
+    }
+
+    private fun russianVoices() = tts.voices.orEmpty()
+        .filter { it.locale.language == "ru" && TextToSpeech.Engine.KEY_FEATURE_NOT_INSTALLED !in it.features }
+        .sortedBy { it.name }
+
+    private fun nextVoice() {
+        val voices = russianVoices()
+        if (voices.isEmpty()) return
+        val voice = voices[(voices.indexOfFirst { it.name == tts.voice?.name } + 1) % voices.size]
+        tts.voice = voice
+        prefs.edit().putString("voice", voice.name).apply()
+        say("Привет! Так будет звучать ведущий.")
     }
 
     private fun say(s: String) { tts.speak(s, TextToSpeech.QUEUE_FLUSH, null, "q") }
@@ -129,6 +151,7 @@ class MainActivity : Activity() {
             }
             text(errorText, 18f)
         }
+        button("Сменить голос ведущего") { nextVoice() }
         text("API-ключ Anthropic")
         val key = EditText(context).apply {
             setSingleLine()
