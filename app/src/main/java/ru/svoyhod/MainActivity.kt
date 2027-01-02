@@ -51,10 +51,10 @@ class MainActivity : Activity() {
         tts = TextToSpeech(this) {
             if (it == TextToSpeech.SUCCESS) {
                 tts.language = Locale("ru", "RU")
-                val voices = russianVoices()
+                tts.setPitch(0.90f)
+                val voices = russianMaleVoices()
                 val saved = prefs.getString("voice", null)
-                (voices.firstOrNull { v -> v.name == saved }
-                    ?: voices.firstOrNull { v -> v.name.contains("-rud-") || v.name.contains("-ruf-") })
+                (voices.firstOrNull { v -> v.name == saved } ?: voices.firstOrNull())
                     ?.let { v -> tts.voice = v }
             }
         }
@@ -73,15 +73,25 @@ class MainActivity : Activity() {
         super.onDestroy()
     }
 
-    private fun russianVoices() = tts.voices.orEmpty()
-        .filter { it.locale.language == "ru" && TextToSpeech.Engine.KEY_FEATURE_NOT_INSTALLED !in it.features }
+    private fun russianMaleVoices() = tts.voices.orEmpty()
+        .filter { voice ->
+            val name = voice.name.lowercase(Locale.ROOT)
+            voice.locale.language == "ru" &&
+                TextToSpeech.Engine.KEY_FEATURE_NOT_INSTALLED !in voice.features &&
+                ((name.contains("male") && !name.contains("female")) || name.contains("-rud-"))
+        }
         .sortedBy { it.name }
 
     private fun nextVoice() {
-        val voices = russianVoices()
-        if (voices.isEmpty()) return
-        val voice = voices[(voices.indexOfFirst { it.name == tts.voice?.name } + 1) % voices.size]
+        val voices = russianMaleVoices()
+        if (voices.isEmpty()) {
+            Toast.makeText(this, "В системе не найден установленный русский мужской голос", Toast.LENGTH_LONG).show()
+            return
+        }
+        val current = voices.indexOfFirst { it.name == tts.voice?.name }
+        val voice = voices[(current + 1).mod(voices.size)]
         tts.voice = voice
+        tts.setPitch(0.90f)
         prefs.edit().putString("voice", voice.name).apply()
         say("Привет! Так будет звучать ведущий.")
     }
@@ -540,6 +550,7 @@ class MainActivity : Activity() {
         val answer = text("", 24f)
         var revealed = false
         var revealAnswers: (() -> Unit)? = null
+        var autoAdvance: Runnable? = null
         val started = System.currentTimeMillis()
         val tick = object : Runnable {
             override fun run() {
@@ -563,12 +574,35 @@ class MainActivity : Activity() {
                 roomServer?.revealAnswer(q.answerIndex, q.a)
                 val right = roomServer?.answerValues().orEmpty().filterValues { it == q.answerIndex }.keys
                 right.forEach { scores[it] = (scores[it] ?: 0) + points }
-                answer.text = "Правильный ответ: ${q.a}"
+                answer.text = "ПРАВИЛЬНЫЙ ОТВЕТ\n\n${q.a}"
+                answer.textSize = 48f
+                answer.gravity = Gravity.CENTER
+                answer.setPadding(24, 48, 24, 48)
+                answer.setBackgroundColor(Color.parseColor("#173D2B"))
                 say("Правильный ответ: ${q.a}")
                 counter.text = "Ответы игроков:"
                 roomServer?.answersForHost()?.forEach { text(it, 18f) }
                 if (secretEvent == SecretEvent.AUCTION || secretEvent == SecretEvent.WAGER) roomServer?.eventActionsForHost()?.forEach { text(it, 18f) }
                 text("За верный ответ начислено по $points баллов.", 18f)
+                val sameThemeQuestions = questions.filter { it.round == currentRound && it.theme == q.theme }
+                val nextQuestion = sameThemeQuestions.firstOrNull { !it.done }
+                autoAdvance = Runnable {
+                    if (currentQuestion === q) {
+                        currentQuestion = null
+                        tts.stop()
+                        matchController?.finishQuestion()
+                        if (nextQuestion != null && matchController?.phase != MatchPhase.INTERLUDE && matchController?.phase != MatchPhase.FINAL) {
+                            ask(nextQuestion, themeIndex, sameThemeQuestions.indexOf(nextQuestion))
+                        } else {
+                            when (matchController?.phase) {
+                                MatchPhase.INTERLUDE -> showInterlude()
+                                MatchPhase.FINAL -> showMatchFinal()
+                                else -> board()
+                            }
+                        }
+                    }
+                }
+                timer.postDelayed(autoAdvance!!, 4000)
             }
         }
         timer.post(tick)
@@ -578,6 +612,7 @@ class MainActivity : Activity() {
         button("К табло") {
             revealAnswers?.invoke()
             timer.removeCallbacks(tick)
+            autoAdvance?.let { timer.removeCallbacks(it) }
             currentQuestion = null
             tts.stop()
             if (matchController != null) {
