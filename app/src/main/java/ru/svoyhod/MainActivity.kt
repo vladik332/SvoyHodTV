@@ -31,6 +31,7 @@ data class Q(
 )
 
 class MainActivity : Activity() {
+    private val points = 100
     private lateinit var tts: TextToSpeech
     private var roomServer: RoomServer? = null
     private var roomServerStarted = false
@@ -144,10 +145,13 @@ class MainActivity : Activity() {
                 val result = runCatching { generate(k) }
                 runOnUiThread {
                     result.onSuccess {
-                        questions = it
+                        questions = it.map { q ->
+                            val mixed = q.options.shuffled()
+                            q.copy(options = mixed, answerIndex = mixed.indexOf(q.options[q.answerIndex]))
+                        }
                         scores.clear()
                         currentRound = 1
-                        matchController = if (it.size == 75) MatchController(GameMode.SHOW).also { controller -> controller.start() } else null
+                        matchController = if (it.size == 75) MatchController(GameMode.CLASSIC).also { controller -> controller.start() } else null
                         board()
                     }.onFailure { setup("Ошибка: ${it.message}") }
                 }
@@ -277,20 +281,14 @@ class MainActivity : Activity() {
         }
         val roundQuestions = questions.filter { it.round == currentRound }
         text("РАУНД $currentRound · ${roundQuestions.size} вопросов", 24f)
+        text("Выберите тему. За верный ответ: $points баллов.", 18f)
         roundQuestions.groupBy { it.theme }.entries.forEachIndexed { themeIndex, entry ->
             val (theme, list) = entry
-            text(theme, 24f)
-            val row = LinearLayout(context).apply { orientation = LinearLayout.HORIZONTAL }
-            addView(row)
-            list.forEachIndexed { questionIndex, q ->
-                val b = Button(context).apply {
-                    text = q.price.toString()
-                    isEnabled = !q.done
-                    setOnClickListener { ask(q, themeIndex, questionIndex) }
-                }
-                style(b)
-                row.addView(b, LinearLayout.LayoutParams(0, -2, 1f).apply { setMargins(6, 6, 6, 6) })
+            val next = list.indexOfFirst { !it.done }
+            val b = button("$theme · осталось ${list.count { !it.done }}") {
+                ask(list[next], themeIndex, next)
             }
+            b.isEnabled = next >= 0
         }
         if (roundQuestions.isNotEmpty() && roundQuestions.all { it.done }) {
             if (matchController == null) {
@@ -504,22 +502,19 @@ class MainActivity : Activity() {
         }
         q.done = true
         val eventInfo = secretEvent?.let { secretEventInfo(it, q.price) }
-        roomServer?.publishQuestion(q.theme, q.price, q.q, q.options, 60, eventInfo?.first, eventInfo?.second)
+        roomServer?.publishQuestion(q.theme, points, q.q, q.options, 60, eventInfo?.first, eventInfo?.second)
         if (eventInfo != null) {
             text("СЕКРЕТНАЯ КЛЕТКА", 26f)
             text(eventInfo.first, 30f)
             text(eventInfo.second, 20f)
         }
-        text("${q.theme}, ${q.price} очков", 22f)
+        text(q.theme, 22f)
         text(q.q, 30f)
         text("Ответы игроков поступают с телефонов. Время — 60 секунд.", 18f)
         val counter = text("Ожидание ответов…", 20f)
         val eventStatus = text("", 18f)
         val timer = android.os.Handler(mainLooper)
         val answer = text("", 24f)
-        val scoringButtons = mutableListOf<Button>()
-        val restrictedScoringButtons = mutableListOf<Button>()
-        val eventMultiplier = if (secretEvent == SecretEvent.NO_RISK) 2 else 1
         var revealed = false
         var revealAnswers: (() -> Unit)? = null
         val started = System.currentTimeMillis()
@@ -543,72 +538,22 @@ class MainActivity : Activity() {
                 revealed = true
                 timer.removeCallbacks(tick)
                 roomServer?.revealAnswer(q.answerIndex, q.a)
-                scoringButtons.forEach { it.isEnabled = true }
-                restrictedScoringButtons.forEach { it.isEnabled = false }
+                val right = roomServer?.answerValues().orEmpty().filterValues { it == q.answerIndex }.keys
+                right.forEach { scores[it] = (scores[it] ?: 0) + points }
                 answer.text = "Правильный ответ: ${q.a}"
                 say("Правильный ответ: ${q.a}")
                 counter.text = "Ответы игроков:"
                 roomServer?.answersForHost()?.forEach { text(it, 18f) }
                 if (secretEvent == SecretEvent.AUCTION || secretEvent == SecretEvent.WAGER) roomServer?.eventActionsForHost()?.forEach { text(it, 18f) }
-                text("Можно начислить очки игрокам кнопками ниже.", 16f)
+                text("За верный ответ начислено по $points баллов.", 18f)
             }
         }
         timer.post(tick)
         button("Завершить ответы и показать правильный ответ") {
             revealAnswers?.invoke()
         }.requestFocus()
-        text("Начисление очков ведущим", 24f)
-        val players = roomServer?.playerInfo().orEmpty()
-        players.forEach { (playerId, playerName) ->
-            val row = LinearLayout(context).apply {
-                orientation = LinearLayout.HORIZONTAL
-                gravity = Gravity.CENTER_VERTICAL
-            }
-            addView(row)
-            val player = TextView(context).apply {
-                text = "$playerName: ${scores[playerId] ?: 0}"
-                textSize = 18f
-            }
-            row.addView(player, LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f))
-            lateinit var plus: Button
-            lateinit var minus: Button
-            val submittedValue = roomServer?.eventValue(playerId)
-            val auctionWinner = if (secretEvent == SecretEvent.AUCTION) roomServer?.eventActionsForHost()?.mapNotNull { it.substringAfterLast(": ").toIntOrNull() }?.maxOrNull() else null
-            val eventAmount = when (secretEvent) {
-                SecretEvent.WAGER -> submittedValue?.coerceAtMost(scores[playerId] ?: 0) ?: q.price
-                SecretEvent.AUCTION -> submittedValue ?: q.price
-                else -> q.price * eventMultiplier
-            }
-            val eligibleByAuction = secretEvent != SecretEvent.AUCTION || (submittedValue != null && submittedValue == auctionWinner)
-            plus = Button(context).apply {
-                text = "+$eventAmount"
-                isEnabled = false
-                setOnClickListener {
-                    scores[playerId] = (scores[playerId] ?: 0) + eventAmount
-                    player.text = "$playerName: ${scores[playerId]}"
-                    isEnabled = false
-                    minus.isEnabled = false
-                }
-            }
-            minus = Button(context).apply {
-                text = if (secretEvent == SecretEvent.NO_RISK) "Без штрафа" else "−$eventAmount"
-                isEnabled = false
-                setOnClickListener {
-                    if (secretEvent != SecretEvent.NO_RISK) scores[playerId] = (scores[playerId] ?: 0) - eventAmount
-                    player.text = "$playerName: ${scores[playerId]}"
-                    isEnabled = false
-                    plus.isEnabled = false
-                }
-            }
-            scoringButtons.add(plus)
-            scoringButtons.add(minus)
-            if (!eligibleByAuction) { restrictedScoringButtons.add(plus); restrictedScoringButtons.add(minus) }
-            style(plus)
-            style(minus)
-            row.addView(plus)
-            row.addView(minus)
-        }
         button("К табло") {
+            revealAnswers?.invoke()
             timer.removeCallbacks(tick)
             currentQuestion = null
             tts.stop()
