@@ -37,7 +37,7 @@ class ShowAudio {
             var step = 0
             while (running) {
                 for (i in chunk.indices) {
-                    val beat = step / (rate * 0.24)
+                    val beat = step / (rate * 24 / 100)
                     val note = notes[(beat / 2) % notes.size]
                     val t = step.toDouble() / rate
                     val beatPos = (t / 0.48) % 1.0
