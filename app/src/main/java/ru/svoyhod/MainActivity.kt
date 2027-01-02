@@ -33,6 +33,7 @@ data class Q(
 class MainActivity : Activity() {
     private val points = 100
     private lateinit var tts: TextToSpeech
+    private val showAudio = ShowAudio()
     private var roomServer: RoomServer? = null
     private var roomServerStarted = false
     private val prefs by lazy { getSharedPreferences("game", MODE_PRIVATE) }
@@ -58,6 +59,9 @@ class MainActivity : Activity() {
                     ?.let { v -> tts.voice = v }
             }
         }
+        showAudio.musicEnabled = prefs.getBoolean("music_enabled", true)
+        showAudio.effectsEnabled = prefs.getBoolean("effects_enabled", true)
+        showAudio.start()
         roomServer = RoomServer().also { server ->
             roomServerStarted = runCatching {
                 server.start(NanoHTTPD.SOCKET_READ_TIMEOUT, false)
@@ -69,6 +73,7 @@ class MainActivity : Activity() {
 
     override fun onDestroy() {
         runCatching { roomServer?.stop() }
+        showAudio.release()
         tts.shutdown()
         super.onDestroy()
     }
@@ -162,6 +167,26 @@ class MainActivity : Activity() {
             text(errorText, 18f)
         }
         button("Сменить голос ведущего") { nextVoice() }
+        val musicToggle = CheckBox(this@MainActivity).apply {
+            text = "Фоновая музыка шоу"
+            setTextColor(Color.WHITE)
+            isChecked = showAudio.musicEnabled
+            setOnCheckedChangeListener { _, checked ->
+                showAudio.musicEnabled = checked
+                prefs.edit().putBoolean("music_enabled", checked).apply()
+            }
+        }
+        addView(musicToggle, cell())
+        val effectsToggle = CheckBox(this@MainActivity).apply {
+            text = "Звуковые эффекты"
+            setTextColor(Color.WHITE)
+            isChecked = showAudio.effectsEnabled
+            setOnCheckedChangeListener { _, checked ->
+                showAudio.effectsEnabled = checked
+                prefs.edit().putBoolean("effects_enabled", checked).apply()
+            }
+        }
+        addView(effectsToggle, cell())
         text("API-ключ Anthropic")
         val key = EditText(context).apply {
             setSingleLine()
@@ -361,6 +386,7 @@ class MainActivity : Activity() {
     }
 
     private fun showMatchFinal() {
+        showAudio.cue("final")
         matchController?.beginFinal()
         val activePlayers = roomServer?.playerInfo().orEmpty()
         finalStandings = linkedMapOf()
@@ -525,6 +551,7 @@ class MainActivity : Activity() {
 
     private fun ask(q: Q, themeIndex: Int, questionIndex: Int): Unit = screen().run {
         currentQuestion = q
+        showAudio.cue("start")
         var secretEvent: SecretEvent? = null
         if (matchController != null) {
             runCatching {
@@ -572,7 +599,10 @@ class MainActivity : Activity() {
                 revealed = true
                 timer.removeCallbacks(tick)
                 roomServer?.revealAnswer(q.answerIndex, q.a)
-                val right = roomServer?.answerValues().orEmpty().filterValues { it == q.answerIndex }.keys
+                showAudio.cue("reveal")
+                val submittedAnswers = roomServer?.answerValues().orEmpty()
+                val right = submittedAnswers.filterValues { it == q.answerIndex }.keys
+                if (right.isNotEmpty()) showAudio.cue("correct") else if (submittedAnswers.isNotEmpty()) showAudio.cue("wrong")
                 right.forEach { scores[it] = (scores[it] ?: 0) + points }
                 answer.text = "ПРАВИЛЬНЫЙ ОТВЕТ\n\n${q.a}"
                 answer.textSize = 48f
@@ -588,6 +618,7 @@ class MainActivity : Activity() {
                 val nextQuestion = sameThemeQuestions.firstOrNull { !it.done }
                 autoAdvance = Runnable {
                     if (currentQuestion === q) {
+                        showAudio.cue("next")
                         currentQuestion = null
                         tts.stop()
                         matchController?.finishQuestion()
